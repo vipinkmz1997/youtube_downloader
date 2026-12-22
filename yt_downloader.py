@@ -26,7 +26,7 @@ from tkinter import filedialog, messagebox
 
 try:
     import customtkinter as ctk
-    from PIL import Image
+    from PIL import Image, ImageDraw
     import yt_dlp
     from yt_dlp.utils import download_range_func, parse_duration, sanitize_filename
 except ImportError as exc:  # friendly message when launched by double-click
@@ -44,6 +44,12 @@ SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
 HISTORY_FILE = os.path.join(DATA_DIR, "history.json")
 QUEUE_FILE = os.path.join(DATA_DIR, "unfinished.json")
 HAS_FFMPEG = shutil.which("ffmpeg") is not None
+try:  # number of websites yt-dlp can download from (excluding the generic fallback)
+    SITE_COUNT = sum(1 for ie in yt_dlp.extractor.gen_extractor_classes()
+                     if ie.ie_key() != "Generic" and getattr(ie, "_WORKING", True))
+except Exception:
+    SITE_COUNT = 1800
+SUPPORTED_LIST_URL = "https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md"
 
 DEFAULT_SETTINGS = {
     "folder": os.path.join(os.path.expanduser("~"), "Downloads", "YouTube"),
@@ -101,6 +107,7 @@ ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 GREEN = ("#2FA572", "#2FA572")
 RED = ("#D9363E", "#E5484D")
 BLUE = ("#3B8ED0", "#1F6AA5")
+BLUE_HEX = ("#1F6AA5", "#3B8ED0")  # for icons drawn on a transparent background
 MUTED = ("gray40", "gray60")
 ORANGE = ("#C77700", "#F5A623")
 CARD = ("gray92", "gray17")
@@ -207,6 +214,100 @@ def reveal(path):
 
 class Cancelled(Exception):
     pass
+
+
+# ---------------------------------------------------------------------- icons
+# Icons are drawn with Pillow instead of using emoji/symbol characters, which
+# many Windows fonts can't display (they show up as "?").
+def _draw_icon(name, rgba, px):
+    S = 4 * px  # supersample for smooth edges
+    mask = Image.new("L", (S, S), 0)
+    d = ImageDraw.Draw(mask)
+    k = S / 100.0
+
+    def P(*pts):
+        return [(x * k, y * k) for x, y in pts]
+
+    def line(pts, w):
+        d.line(P(*pts), fill=255, width=int(w * k), joint="curve")
+        for x, y in pts:  # round caps
+            r = w * k / 2
+            d.ellipse((x * k - r, y * k - r, x * k + r, y * k + r), fill=255)
+
+    if name == "download":
+        line([(50, 10), (50, 60)], 10)
+        line([(28, 40), (50, 62), (72, 40)], 10)
+        line([(14, 68), (14, 86), (86, 86), (86, 68)], 10)
+    elif name == "queue":
+        for y in (22, 50, 78):
+            line([(36, y), (88, y)], 10)
+            d.ellipse(P((8, y - 7), (22, y + 7)), fill=255)
+    elif name == "history":
+        d.ellipse(P((8, 8), (92, 92)), outline=255, width=int(9 * k))
+        line([(50, 50), (50, 26)], 9)
+        line([(50, 50), (67, 61)], 9)
+    elif name == "settings":
+        import math
+        for i in range(8):
+            a = math.radians(i * 45)
+            line([(50, 50), (50 + 40 * math.cos(a), 50 + 40 * math.sin(a))], 16)
+        d.ellipse(P((17, 17), (83, 83)), fill=255)
+        d.ellipse(P((37, 37), (63, 63)), fill=0)
+    elif name == "pause":
+        d.rounded_rectangle(P((20, 14), (40, 86)), radius=4 * k, fill=255)
+        d.rounded_rectangle(P((60, 14), (80, 86)), radius=4 * k, fill=255)
+    elif name == "play":
+        d.polygon(P((26, 12), (86, 50), (26, 88)), fill=255)
+    elif name == "stop":
+        d.rounded_rectangle(P((20, 20), (80, 80)), radius=6 * k, fill=255)
+    elif name == "search":
+        d.ellipse(P((10, 10), (66, 66)), outline=255, width=int(10 * k))
+        line([(60, 60), (86, 86)], 13)
+    elif name == "folder":
+        d.polygon(P((8, 16), (40, 16), (50, 28), (8, 28)), fill=255)
+        d.rounded_rectangle(P((8, 26), (92, 84)), radius=6 * k, fill=255)
+    elif name == "retry":
+        d.arc(P((16, 16), (84, 84)), start=60, end=360, fill=255, width=int(10 * k))
+        d.polygon(P((70, 44), (98, 44), (84, 64)), fill=255)
+    elif name in ("close", "cross"):
+        line([(22, 22), (78, 78)], 11)
+        line([(78, 22), (22, 78)], 11)
+    elif name == "check":
+        line([(14, 52), (38, 76), (86, 24)], 12)
+    elif name == "globe":
+        d.ellipse(P((8, 8), (92, 92)), outline=255, width=int(8 * k))
+        d.ellipse(P((32, 8), (68, 92)), outline=255, width=int(7 * k))
+        line([(10, 50), (90, 50)], 7)
+    elif name == "link":
+        d.rounded_rectangle(P((6, 34), (58, 66)), radius=16 * k, outline=255, width=int(9 * k))
+        d.rounded_rectangle(P((42, 34), (94, 66)), radius=16 * k, outline=255, width=int(9 * k))
+    elif name == "batch":
+        for y in (18, 42, 66):
+            d.rounded_rectangle(P((10, y), (90, y + 16)), radius=4 * k, fill=255)
+    elif name == "paste":
+        d.rounded_rectangle(P((16, 14), (84, 92)), radius=8 * k, outline=255, width=int(9 * k))
+        d.rounded_rectangle(P((34, 6), (66, 24)), radius=4 * k, fill=255)
+    mask = mask.resize((px * 2, px * 2), Image.LANCZOS)
+    img = Image.new("RGBA", mask.size, rgba)
+    img.putalpha(mask)
+    return img
+
+
+def _hex_rgba(c):
+    c = c.lstrip("#")
+    return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4)) + (255,)
+
+
+def make_logo(px):
+    S = 4 * px
+    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((0, 0, S, S), radius=S * 0.24, fill=(31, 106, 165, 255))
+    img = img.resize((px * 2, px * 2), Image.LANCZOS)
+    arrow = _draw_icon("download", (255, 255, 255, 255), int(px * 0.6))
+    off = (img.width - arrow.width) // 2
+    img.alpha_composite(arrow, (off, off))
+    return img
 
 
 # ----------------------------------------------------------------------- job
@@ -374,6 +475,7 @@ class App(ctk.CTk):
         self.toast_after = None
         self.thumb_ref = None
         self.history_dirty = True
+        self._icons = {}
         try:
             self.last_clip = self.clipboard_get()
         except tk.TclError:
@@ -475,14 +577,17 @@ class App(ctk.CTk):
         sb = ctk.CTkFrame(self, width=210, corner_radius=0)
         sb.grid(row=0, column=0, sticky="nsw")
         sb.grid_propagate(False)
-        ctk.CTkLabel(sb, text="▶  YT Downloader", font=self.f_logo,
-                     text_color=("#C4302B", "#FF4E45")).pack(pady=(26, 2), padx=20, anchor="w")
+        logo = make_logo(26)
+        self.logo_img = ctk.CTkImage(logo, logo, size=(26, 26))
+        ctk.CTkLabel(sb, text="  YT Downloader", image=self.logo_img, compound="left", font=self.f_logo
+                     ).pack(pady=(26, 2), padx=18, anchor="w")
         ctk.CTkLabel(sb, text="Videos · Shorts · Music · Playlists", font=self.f_small,
                      text_color=MUTED).pack(padx=20, anchor="w", pady=(0, 22))
         self.nav = {}
-        for key, label in (("download", "⬇    Download"), ("queue", "☰    Queue"),
-                           ("history", "🕘    History"), ("settings", "⚙    Settings")):
-            b = ctk.CTkButton(sb, text=label, anchor="w", height=42, corner_radius=8,
+        for key, label, ic in (("download", "Download", "download"), ("queue", "Queue", "queue"),
+                               ("history", "History", "history"), ("settings", "Settings", "settings")):
+            b = ctk.CTkButton(sb, text="  " + label, image=self.icon(ic, 18), compound="left",
+                              anchor="w", height=42, corner_radius=8,
                               fg_color="transparent", text_color=("gray10", "gray90"),
                               hover_color=("gray80", "gray25"), font=self.f_nav,
                               command=lambda k=key: self.show_page(k))
@@ -493,8 +598,10 @@ class App(ctk.CTk):
         info.pack(side="bottom", fill="x", padx=20, pady=18)
         ctk.CTkLabel(info, text=f"yt-dlp {yt_dlp.version.__version__}", font=self.f_small,
                      text_color=MUTED).pack(anchor="w")
-        ctk.CTkLabel(info, text="ffmpeg ✔ found" if HAS_FFMPEG else "ffmpeg ✖ missing (limited)",
-                     font=self.f_small, text_color=GREEN if HAS_FFMPEG else RED).pack(anchor="w")
+        ctk.CTkLabel(info, text=" ffmpeg found" if HAS_FFMPEG else " ffmpeg missing (limited)",
+                     image=self.icon("check" if HAS_FFMPEG else "cross", 12, "green" if HAS_FFMPEG else "red"),
+                     compound="left", font=self.f_small,
+                     text_color=GREEN if HAS_FFMPEG else RED).pack(anchor="w")
 
     def show_page(self, name):
         self.pages[name].tkraise()
@@ -506,7 +613,7 @@ class App(ctk.CTk):
 
     def _update_nav_badge(self):
         pending = sum(1 for j in self.jobs if j.status in ("queued", "paused") or j.active)
-        self.nav["queue"].configure(text=f"☰    Queue   ({pending})" if pending else "☰    Queue")
+        self.nav["queue"].configure(text=f"  Queue   ({pending})" if pending else "  Queue")
 
     def show_toast(self, text, ms=3000):
         self.toast.configure(text=f"   {text}   ")
@@ -515,6 +622,18 @@ class App(ctk.CTk):
         if self.toast_after:
             self.after_cancel(self.toast_after)
         self.toast_after = self.after(ms, self.toast.place_forget)
+
+    def icon(self, name, size=18, color="auto"):
+        """Drawn icon that follows the light/dark theme. color: auto | white | muted | (light, dark)."""
+        key = (name, size, str(color))
+        if key not in self._icons:
+            pair = {"auto": ("#1F1F1F", "#E8E8E8"), "white": ("#FFFFFF", "#FFFFFF"),
+                    "muted": ("#666666", "#9A9A9A"), "inverse": ("#FFFFFF", "#111111"),
+                    "green": ("#2FA572", "#2FA572"), "red": ("#D9363E", "#E5484D")}.get(color, color)
+            self._icons[key] = ctk.CTkImage(light_image=_draw_icon(name, _hex_rgba(pair[0]), size),
+                                            dark_image=_draw_icon(name, _hex_rgba(pair[1]), size),
+                                            size=(size, size))
+        return self._icons[key]
 
     def _card(self, master, **kw):
         return ctk.CTkFrame(master, corner_radius=14, fg_color=CARD, **kw)
@@ -535,19 +654,24 @@ class App(ctk.CTk):
         bar.grid(row=1, column=0, columnspan=2, sticky="we", pady=(14, 14))
         bar.grid_columnconfigure(0, weight=1)
         self.url_entry = ctk.CTkEntry(bar, height=44, font=ctk.CTkFont(size=14),
-                                      placeholder_text="Paste a YouTube video, Shorts, music or playlist link…")
+                                      placeholder_text="Paste a link from YouTube or any supported website…")
         self.url_entry.grid(row=0, column=0, sticky="we", padx=(16, 8), pady=(16, 4))
         self.url_entry.bind("<Return>", lambda e: self.fetch())
-        ctk.CTkButton(bar, text="Paste", width=80, height=44, fg_color="transparent", border_width=1,
-                      text_color=("gray10", "gray90"), command=self.paste_url).grid(row=0, column=1, padx=4, pady=(16, 4))
-        self.fetch_btn = ctk.CTkButton(bar, text="🔍  Fetch", width=110, height=44, font=self.f_bold,
-                                       command=self.fetch)
+        sec = dict(fg_color="transparent", border_width=1, text_color=("gray10", "gray90"), compound="left")
+        ctk.CTkButton(bar, text=" Paste", image=self.icon("paste", 16), width=90, height=44,
+                      command=self.paste_url, **sec).grid(row=0, column=1, padx=4, pady=(16, 4))
+        self.fetch_btn = ctk.CTkButton(bar, text=" Fetch", image=self.icon("search", 16, "white"), compound="left",
+                                       width=110, height=44, font=self.f_bold, command=self.fetch)
         self.fetch_btn.grid(row=0, column=2, padx=4, pady=(16, 4))
-        ctk.CTkButton(bar, text="Batch…", width=90, height=44, fg_color="transparent", border_width=1,
-                      text_color=("gray10", "gray90"), command=self.open_batch).grid(row=0, column=3, padx=(4, 16), pady=(16, 4))
+        ctk.CTkButton(bar, text=" Batch…", image=self.icon("batch", 16), width=100, height=44,
+                      command=self.open_batch, **sec).grid(row=0, column=3, padx=(4, 16), pady=(16, 4))
         self.fetch_status = ctk.CTkLabel(bar, text="Tip: copy a YouTube link anywhere and it appears here automatically.",
                                          text_color=MUTED, font=self.f_small, anchor="w")
-        self.fetch_status.grid(row=1, column=0, columnspan=4, sticky="we", padx=18, pady=(0, 10))
+        self.fetch_status.grid(row=1, column=0, columnspan=3, sticky="we", padx=18, pady=(0, 10))
+        ctk.CTkButton(bar, text=" Supported sites", image=self.icon("globe", 14, BLUE_HEX), compound="left",
+                      height=26, width=130, fg_color="transparent", text_color=BLUE, font=self.f_small,
+                      hover_color=("gray85", "gray22"), command=self.open_sites).grid(
+            row=1, column=3, sticky="e", padx=(4, 16), pady=(0, 10))
 
         # left column: preview + playlist/details
         left = ctk.CTkFrame(page, fg_color="transparent")
@@ -570,7 +694,8 @@ class App(ctk.CTk):
         self.stats_label = ctk.CTkLabel(prev, text="", text_color=MUTED, anchor="w", justify="left",
                                         wraplength=360)
         self.stats_label.grid(row=2, column=1, sticky="nwe", padx=(0, 16), pady=(4, 0))
-        self.load_pl_btn = ctk.CTkButton(prev, text="☰  This link is part of a playlist — load it",
+        self.load_pl_btn = ctk.CTkButton(prev, text=" This link is part of a playlist — load it",
+                                         image=self.icon("queue", 14), compound="left",
                                          height=30, fg_color="transparent", border_width=1,
                                          text_color=("gray10", "gray90"),
                                          command=lambda: self.fetch(self.info_url, playlist=True))
@@ -584,7 +709,9 @@ class App(ctk.CTk):
                   "Playlists: choose exactly which videos to get. They're saved into their own folder.",
                   "Audio: save as MP3, M4A, OPUS, FLAC or WAV with cover art and tags.",
                   "Trim: save only part of a video, e.g. start 1:30, end 2:45.",
-                  "Use Batch… to queue many links at once."):
+                  "Use Batch… to queue many links at once.",
+                  f"Not just YouTube: about {SITE_COUNT:,} websites work, such as Vimeo, X/Twitter, TikTok, "
+                  "Instagram, Facebook, Reddit, Twitch and SoundCloud. Click “Supported sites” for details."):
             ctk.CTkLabel(self.tips_card, text="•  " + t, anchor="w", justify="left", wraplength=560,
                          text_color=MUTED).pack(anchor="w", padx=22, pady=3)
 
@@ -676,7 +803,7 @@ class App(ctk.CTk):
         frow.grid(row=12, column=0, columnspan=2, sticky="we", padx=10)
         frow.grid_columnconfigure(0, weight=1)
         ctk.CTkEntry(frow, textvariable=self.folder_var).grid(row=0, column=0, sticky="we")
-        ctk.CTkButton(frow, text="📁", width=40, command=self.browse_folder).grid(row=0, column=1, padx=(6, 0))
+        ctk.CTkButton(frow, text="", image=self.icon("folder", 18, "white"), width=40, command=self.browse_folder).grid(row=0, column=1, padx=(6, 0))
         ctk.CTkButton(opt, text="Open folder", height=26, fg_color="transparent", text_color=BLUE,
                       hover_color=("gray85", "gray22"), anchor="w",
                       command=lambda: self._open_folder(self.folder_var.get())).grid(row=13, column=0, sticky="w", padx=4)
@@ -685,7 +812,8 @@ class App(ctk.CTk):
                          text_color=RED, font=self.f_small, justify="left").grid(row=14, column=0, columnspan=2,
                                                                                 sticky="w", padx=10, pady=8)
 
-        self.dl_btn = ctk.CTkButton(right, text="⬇   Download", height=50, corner_radius=10,
+        self.dl_btn = ctk.CTkButton(right, text="  Download", image=self.icon("download", 20, "white"), compound="left",
+                                    height=50, corner_radius=10,
                                     font=ctk.CTkFont(size=16, weight="bold"), command=self.add_current)
         self.dl_btn.grid(row=1, column=0, sticky="we", padx=14, pady=14)
         self._update_kind()
@@ -757,7 +885,7 @@ class App(ctk.CTk):
         self.fetch_token += 1
         is_pl = playlist if playlist is not None else (
             "list=" in url and "watch?" not in url and "youtu.be/" not in url)
-        self.fetch_status.configure(text="⏳  Fetching info…", text_color=MUTED)
+        self.fetch_status.configure(text="Fetching info…", text_color=MUTED)
         self.fetch_btn.configure(state="disabled", text="Fetching…")
         threading.Thread(target=self._fetch_worker, args=(url, is_pl, self.fetch_token), daemon=True).start()
 
@@ -821,12 +949,13 @@ class App(ctk.CTk):
             self.quality_menu.configure(values=self._standard_quality_labels())
             self.audio_size.configure(text="")
         else:
-            bits = [f"⏱ {fmt_duration(info.get('duration'))}" if info.get("duration") else "",
-                    f"👁 {info['view_count']:,} views" if info.get("view_count") else "",
-                    f"📅 {fmt_date(info.get('upload_date'))}" if info.get("upload_date") else "",
-                    f"👍 {info['like_count']:,}" if info.get("like_count") else ""]
+            bits = [f"Length {fmt_duration(info.get('duration'))}" if info.get("duration") else "",
+                    f"{info['view_count']:,} views" if info.get("view_count") else "",
+                    f"{info['like_count']:,} likes" if info.get("like_count") else "",
+                    f"Uploaded {fmt_date(info.get('upload_date'))}" if info.get("upload_date") else "",
+                    f"from {info.get('extractor_key')}" if info.get("extractor_key", "Youtube") != "Youtube" else ""]
             self.channel_label.configure(text=channel)
-            self.stats_label.configure(text="   ".join(b for b in bits if b))
+            self.stats_label.configure(text="   ·   ".join(b for b in bits if b))
             if "list=" in url:
                 self.load_pl_btn.grid(row=3, column=1, sticky="w", pady=(6, 12))
             else:
@@ -853,9 +982,9 @@ class App(ctk.CTk):
         if self.info and self.info.get("_type") == "playlist":
             n = sum(v.get() for v, _, _ in self.pl_vars)
             self.pl_count.configure(text=f"{n} of {len(self.pl_vars)} selected")
-            self.dl_btn.configure(text=f"⬇   Download {n} video{'s' if n != 1 else ''}")
+            self.dl_btn.configure(text=f"  Download {n} video{'s' if n != 1 else ''}")
         else:
-            self.dl_btn.configure(text="⬇   Download")
+            self.dl_btn.configure(text="  Download")
 
     # ------------------------------------------------------------ add jobs
     def gather_choices(self, allow_trim=True):
@@ -950,6 +1079,83 @@ class App(ctk.CTk):
         ctk.CTkButton(top, text="Add all to queue", height=40, font=self.f_bold, command=add).pack(
             fill="x", padx=18, pady=(0, 16))
 
+    def open_sites(self):
+        top = ctk.CTkToplevel(self)
+        top.title("Supported websites")
+        top.geometry("680x640")
+        top.transient(self)
+        top.after(150, top.lift)
+        body = ctk.CTkScrollableFrame(top, fg_color="transparent")
+        body.pack(fill="both", expand=True, padx=8, pady=8)
+
+        def h(text):
+            ctk.CTkLabel(body, text=text, font=self.f_h2, anchor="w").pack(anchor="w", padx=12, pady=(14, 4))
+
+        def p(text, color=MUTED):
+            ctk.CTkLabel(body, text=text, anchor="w", justify="left", wraplength=600,
+                         text_color=color).pack(anchor="w", padx=16, pady=2)
+
+        ctk.CTkLabel(body, text="Supported websites", font=self.f_h1).pack(anchor="w", padx=12, pady=(6, 2))
+        p(f"This app downloads with yt-dlp, which works with about {SITE_COUNT:,} websites.")
+
+        h("YouTube: fully supported")
+        for t in ("Videos and Shorts, in any available quality up to 4K/8K",
+                  "YouTube Music: save songs as MP3, M4A, OPUS, FLAC or WAV",
+                  "Playlists and channels: pick which videos to download",
+                  "Live streams once they've ended, plus subtitles, chapters and thumbnails"):
+            p("•  " + t, ("gray10", "gray90"))
+
+        h("Popular other sites")
+        p("Vimeo  ·  Dailymotion  ·  X (Twitter)  ·  Facebook  ·  Instagram  ·  TikTok  ·  Reddit  ·  "
+          "Twitch (videos & clips)  ·  SoundCloud  ·  Bandcamp  ·  Mixcloud  ·  Bilibili  ·  Rumble  ·  "
+          "TED  ·  Streamable  ·  Pinterest  ·  Archive.org  …and many news, sports and education sites.",
+          ("gray10", "gray90"))
+
+        h("Good to know")
+        for t in ("Some sites (Instagram, Facebook, private or age-restricted videos) need you to be signed in. "
+                  "Sign in on that site in your browser, then choose it under Settings → Use cookies from.",
+                  "Copy-protected (DRM) services can't be downloaded: Netflix, Prime Video, Disney+, Hulu, "
+                  "Spotify, Apple Music and similar.",
+                  "Websites change often. If a site stops working, use Settings → Update yt-dlp.",
+                  "The clipboard pickup only watches for YouTube links. For other sites, paste the link yourself.",
+                  "Only download videos you own or have permission to download."):
+            p("•  " + t)
+
+        h("Check a link")
+        row = ctk.CTkFrame(body, fg_color="transparent")
+        row.pack(fill="x", padx=14, pady=4)
+        entry = ctk.CTkEntry(row, placeholder_text="Paste any video link to see if it's supported")
+        entry.pack(side="left", fill="x", expand=True)
+        result = ctk.CTkLabel(body, text="", anchor="w", justify="left", wraplength=600)
+        result.pack(anchor="w", padx=16, pady=(4, 8))
+
+        def check(*_):
+            url = entry.get().strip()
+            if not url:
+                return
+            hits = [ie for ie in yt_dlp.extractor.gen_extractor_classes()
+                    if ie.ie_key() != "Generic" and ie.suitable(url)]
+            if hits and hits[0].ie_key() == "KnownDRM":
+                result.configure(text="This site uses copy protection (DRM), so it can't be downloaded.",
+                                 text_color=RED)
+            elif hits:
+                result.configure(text=f"Supported: handled by yt-dlp's “{hits[0].IE_NAME}” module.",
+                                 text_color=GREEN)
+            else:
+                result.configure(text="No dedicated support for this site. The app will still try "
+                                      "(it can often find a video on an ordinary web page), but it may not work.",
+                                 text_color=ORANGE)
+
+        ctk.CTkButton(row, text="Check", width=80, command=check).pack(side="left", padx=(8, 0))
+        entry.bind("<Return>", check)
+
+        foot = ctk.CTkFrame(top, fg_color="transparent")
+        foot.pack(fill="x", padx=16, pady=(0, 14))
+        ctk.CTkButton(foot, text=" See the full list online", image=self.icon("link", 14, "white"),
+                      compound="left", command=lambda: webbrowser.open(SUPPORTED_LIST_URL)).pack(side="left")
+        ctk.CTkButton(foot, text="Close", width=90, fg_color="transparent", border_width=1,
+                      text_color=("gray10", "gray90"), command=top.destroy).pack(side="right")
+
     # ------------------------------------------------------------ queue page
     def _build_queue_page(self, page):
         page.grid_columnconfigure(0, weight=1)
@@ -965,8 +1171,10 @@ class App(ctk.CTk):
                       command=self.cancel_all).pack(side="right", padx=8)
         ctk.CTkButton(head, text="Retry failed", width=110, fg_color="transparent", border_width=1,
                       text_color=("gray10", "gray90"), command=self.retry_failed).pack(side="right")
-        ctk.CTkButton(head, text="▶ Resume all", width=110, command=self.resume_all).pack(side="right", padx=8)
-        ctk.CTkButton(head, text="⏸ Pause all", width=100, fg_color=ORANGE, hover_color=("#A86400", "#D48E1C"),
+        ctk.CTkButton(head, text=" Resume all", image=self.icon("play", 14, "white"), compound="left", width=120,
+                      command=self.resume_all).pack(side="right", padx=8)
+        ctk.CTkButton(head, text=" Pause all", image=self.icon("pause", 14, "inverse"), compound="left", width=110,
+                      fg_color=ORANGE, hover_color=("#A86400", "#D48E1C"),
                       text_color=("white", "black"), command=self.pause_all).pack(side="right")
         self.queue_list = ctk.CTkScrollableFrame(page, fg_color="transparent")
         self.queue_list.grid(row=1, column=0, sticky="nsew", pady=(14, 0))
@@ -1015,8 +1223,8 @@ class App(ctk.CTk):
         w["title"].configure(text=shorten(job.title, 95))
         w["bar"].set(job.progress)
         label = {"queued": "Queued", "downloading": job.phase, "processing": "Processing",
-                 "paused": "⏸ Paused", "done": "✔ Done", "error": "✖ Failed",
-                 "cancelled": "■ Cancelled"}[job.status]
+                 "paused": "Paused", "done": "Done", "error": "Failed",
+                 "cancelled": "Cancelled"}[job.status]
         color = {"done": GREEN, "error": RED, "cancelled": MUTED, "queued": MUTED,
                  "paused": ORANGE}.get(job.status, ("gray10", "gray90"))
         w["status"].configure(text=f"{label}   ·   {job.detail}" if job.detail else label, text_color=color)
@@ -1026,24 +1234,27 @@ class App(ctk.CTk):
             for b in w["btns"].winfo_children():
                 b.destroy()
 
-            def btn(text, cmd, primary=False):
+            def btn(text, cmd, primary=False, icon=None):
                 kw = {} if primary else dict(fg_color="transparent", border_width=1, text_color=("gray10", "gray90"))
-                ctk.CTkButton(w["btns"], text=text, width=84, height=30, command=cmd, **kw).pack(side="left", padx=3)
+                if icon:
+                    kw.update(image=self.icon(icon, 13, "white" if primary else "auto"), compound="left")
+                    text = " " + text
+                ctk.CTkButton(w["btns"], text=text, width=88, height=30, command=cmd, **kw).pack(side="left", padx=3)
 
             if job.status in ("queued", "downloading"):
-                btn("⏸ Pause", lambda: self.pause_job(job))
-                btn("Cancel", lambda: self.cancel_job(job))
+                btn("Pause", lambda: self.pause_job(job), icon="pause")
+                btn("Cancel", lambda: self.cancel_job(job), icon="close")
             elif job.status == "processing":
                 btn("Cancel", lambda: self.cancel_job(job))
             elif job.status == "paused":
-                btn("▶ Resume", lambda: self.resume_job(job), primary=True)
+                btn("Resume", lambda: self.resume_job(job), primary=True, icon="play")
                 btn("Cancel", lambda: self.cancel_job(job))
             elif job.status == "done":
-                btn("▶ Open", lambda: open_path(job.filepath) if job.filepath else None, primary=True)
-                btn("Folder", lambda: reveal(job.filepath or os.path.join(job.choices["folder"], "x")))
+                btn("Open", lambda: open_path(job.filepath) if job.filepath else None, primary=True, icon="play")
+                btn("Folder", lambda: reveal(job.filepath or os.path.join(job.choices["folder"], "x")), icon="folder")
                 btn("Remove", lambda: self.remove_job(job))
             else:
-                btn("↻ Retry", lambda: self.retry_job(job), primary=True)
+                btn("Retry", lambda: self.retry_job(job), primary=True, icon="retry")
                 btn("Remove", lambda: self.remove_job(job))
         job.dirty = False
 
@@ -1190,9 +1401,9 @@ class App(ctk.CTk):
             self.history_dirty = True
             if self.current_page == "history":
                 self.render_history()
-            self.show_toast(f"✔  Downloaded: {shorten(job.title, 50)}")
+            self.show_toast(f"Downloaded: {shorten(job.title, 50)}")
         elif job.status == "error":
-            self.show_toast(f"✖  Failed: {shorten(job.title, 50)}")
+            self.show_toast(f"Failed: {shorten(job.title, 50)}")
         if job.status in ("done", "error") and not any(j.active or j.status == "queued" for j in self.jobs):
             if self.sound_var.get():
                 self.bell()
@@ -1245,12 +1456,12 @@ class App(ctk.CTk):
             bf = ctk.CTkFrame(card, fg_color="transparent")
             bf.grid(row=0, column=1, rowspan=2, padx=12)
             sec = dict(fg_color="transparent", border_width=1, text_color=("gray10", "gray90"), width=70, height=30)
-            ctk.CTkButton(bf, text="▶ Play", width=70, height=30, state="normal" if exists else "disabled",
+            ctk.CTkButton(bf, text=" Play", image=self.icon("play", 12, "white"), compound="left", width=74, height=30, state="normal" if exists else "disabled",
                           command=lambda p=h.get("path"): open_path(p)).pack(side="left", padx=3)
             ctk.CTkButton(bf, text="Folder", command=lambda p=h.get("path"): reveal(p), **sec).pack(side="left", padx=3)
             ctk.CTkButton(bf, text="Link", command=lambda u=h.get("url"): webbrowser.open(u), **sec).pack(side="left", padx=3)
             ctk.CTkButton(bf, text="Again", command=lambda u=h.get("url"): self._redownload(u), **sec).pack(side="left", padx=3)
-            ctk.CTkButton(bf, text="✕", width=34, height=30, fg_color="transparent", text_color=MUTED,
+            ctk.CTkButton(bf, text="", image=self.icon("close", 12, "muted"), width=34, height=30, fg_color="transparent", text_color=MUTED,
                           hover_color=("gray80", "gray25"),
                           command=lambda e=h: self._delete_history(e)).pack(side="left", padx=3)
 
@@ -1389,13 +1600,13 @@ class App(ctk.CTk):
                 ev = self.events.get_nowait()
                 kind = ev[0]
                 if kind == "info" and ev[1] == self.fetch_token:
-                    self.fetch_btn.configure(state="normal", text="🔍  Fetch")
-                    self.fetch_status.configure(text="✔  Ready — choose your options and press Download.",
+                    self.fetch_btn.configure(state="normal", text=" Fetch")
+                    self.fetch_status.configure(text="Ready — choose your options and press Download.",
                                                 text_color=GREEN)
                     self._show_info(ev[2], ev[3], ev[4])
                 elif kind == "fetch_error" and ev[1] == self.fetch_token:
-                    self.fetch_btn.configure(state="normal", text="🔍  Fetch")
-                    self.fetch_status.configure(text=f"✖  {ev[2]}", text_color=RED)
+                    self.fetch_btn.configure(state="normal", text=" Fetch")
+                    self.fetch_status.configure(text=f"Couldn't load this link: {ev[2]}", text_color=RED)
                 elif kind == "job_done":
                     self._on_job_done(ev[1])
                 elif kind == "update_done":
@@ -1440,7 +1651,7 @@ class App(ctk.CTk):
                             link = "https://" + link
                         self.url_entry.delete(0, "end")
                         self.url_entry.insert(0, link)
-                        self.show_toast("📋  YouTube link picked up from clipboard")
+                        self.show_toast("YouTube link picked up from clipboard")
                         if self.autofetch_var.get():
                             self.fetch()
         finally:
@@ -1491,7 +1702,7 @@ class App(ctk.CTk):
                 self._make_job_widget(j)
             self._refresh_queue_empty()
             self._update_nav_badge()
-            self.show_toast(f"⏸  {len(restored)} unfinished download(s) restored — see Queue", 5000)
+            self.show_toast(f"{len(restored)} unfinished download(s) restored — see Queue", 5000)
 
 
 if __name__ == "__main__":

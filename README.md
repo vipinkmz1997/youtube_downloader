@@ -1,6 +1,6 @@
 # YouTube Downloader
 
-A modern desktop app for Windows that downloads YouTube videos, Shorts, music and playlists.
+A modern desktop app for Windows that downloads YouTube videos, Shorts, music and playlists, plus videos from about 1,600 other websites.
 It's built with Python, [CustomTkinter](https://github.com/TomSchimansky/CustomTkinter) for the
 interface and [yt-dlp](https://github.com/yt-dlp/yt-dlp) for downloading.
 
@@ -36,6 +36,30 @@ interface and [yt-dlp](https://github.com/yt-dlp/yt-dlp) for downloading.
 - Default folder, how files are named, how many downloads run at once, speed limit
 - Optional sign-in through your browser, for age-restricted or members-only videos
 - One-click **Update yt-dlp** button
+
+## Supported websites
+
+The app downloads with yt-dlp, which works with **about 1,600 websites**. In the app, click
+**Supported sites** under the link box to see this list and to check whether a particular link works.
+
+**YouTube (fully supported)**
+- Videos and Shorts, in any available quality up to 4K/8K
+- YouTube Music: save songs as MP3, M4A, OPUS, FLAC or WAV
+- Playlists and channels: pick which videos to download
+- Live streams once they've ended, plus subtitles, chapters and thumbnails
+
+**Popular other sites**
+Vimeo · Dailymotion · X (Twitter) · Facebook · Instagram · TikTok · Reddit · Twitch (videos & clips) ·
+SoundCloud · Bandcamp · Mixcloud · Bilibili · Rumble · TED · Streamable · Pinterest · Archive.org,
+and many news, sports and education sites. Full list:
+[yt-dlp supported sites](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md).
+
+**Good to know**
+- Some sites (Instagram, Facebook, private or age-restricted videos) need you to be signed in. Sign in on that site in your browser, then choose it under **Settings → Use cookies from**.
+- **Copy-protected (DRM) services can't be downloaded:** Netflix, Prime Video, Disney+, Hulu, Spotify, Apple Music and similar.
+- Websites change often. If a site stops working, use **Settings → Update yt-dlp**.
+- The clipboard pickup only watches for YouTube links. For other sites, paste the link yourself.
+- For a site with no dedicated support, the app still tries to find a video on the page, but it may not work.
 
 ## Requirements
 
