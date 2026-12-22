@@ -187,7 +187,7 @@ Limits:
 | Problem | Fix |
 |---|---|
 | Downloads suddenly fail ("Sign in to confirm…", "HTTP Error 403", "unable to extract") | YouTube changed something. Click **Settings → Update yt-dlp**, or run `python -m pip install -U yt-dlp`, then restart the app |
-| "ffmpeg missing" in the sidebar, quality stuck at 720p, no MP3 | Install ffmpeg (see Requirements) and restart the app |
+| ffmpeg shows MISSING in Settings → Download engine, quality stuck at 720p, no MP3 | Run `Install.bat` again (it offers to install ffmpeg), or run `winget install Gyan.FFmpeg`, then restart the app |
 | Age-restricted or members-only video won't download | Settings → **Use cookies from** your browser (sign in to YouTube there first, then close that browser) |
 | Setup can't install Python ("winget isn't available") | Install Python from python.org and tick **"Add python.exe to PATH"**, then run `Install.bat` again |
 | Setup says Python could not be installed | The details are in `%TEMP%\ytd-python.log`. Check your internet connection and run setup again |

@@ -1111,16 +1111,6 @@ class App(ctk.CTk):
             item.pack(fill="x", padx=14, pady=2)
             self.nav[key] = item
 
-        status = ctk.CTkFrame(sb, fg_color=INPUT, corner_radius=12)
-        status.pack(side="bottom", fill="x", padx=16, pady=18)
-        for i, (text, ok) in enumerate(((f"yt-dlp {yt_dlp.version.__version__}", True),
-                                        ("ffmpeg ready" if HAS_FFMPEG else "ffmpeg missing", HAS_FFMPEG))):
-            row = ctk.CTkFrame(status, fg_color="transparent")
-            row.pack(fill="x", padx=14, pady=(12 if i == 0 else 2, 12 if i == 1 else 2))
-            self.dot(row, GREEN if ok else RED).pack(side="left")
-            ctk.CTkLabel(row, text=text, font=self.F["small"], text_color=TEXT2, height=18).pack(side="left",
-                                                                                               padx=9)
-
     def show_page(self, name):
         self.pages[name].tkraise()
         self.current_page = name
@@ -2223,6 +2213,30 @@ class App(ctk.CTk):
             menu(self.cookies_var, BROWSERS, 140))
         finish(c)
 
+        def pill(m, ok, text):
+            return ctk.CTkLabel(m, text=text, font=self.F["caption"], text_color=GREEN if ok else RED,
+                                fg_color=GREEN_SOFT if ok else RED_SOFT, corner_radius=6, height=24, width=76)
+
+        def ytdlp_controls(m):
+            f = ctk.CTkFrame(m, fg_color="transparent", width=1, height=1)
+            pill(f, True, "READY").pack(side="left", padx=(0, 12))
+            self.update_btn = self.primary(f, "Update yt-dlp", self.update_ytdlp, "retry", height=36, width=150)
+            self.update_btn.pack(side="left")
+            return f
+
+        c = section("Download engine", "The tools that do the downloading. Both are free and open source.")
+        _, self.update_label = row(
+            c, f"yt-dlp  ·  version {yt_dlp.version.__version__}",
+            "Downloads from YouTube and about 1,600 other sites.\n"
+            "Update it when downloads start failing. Websites change often.", ytdlp_controls)
+        row(c, "ffmpeg",
+            "Joins video and sound for HD quality, converts audio, embeds cover art and subtitles."
+            if HAS_FFMPEG else
+            "Not found, so quality is limited to about 720p and MP3 conversion is off.\n"
+            "Install it by running Install.bat again, or:  winget install Gyan.FFmpeg",
+            lambda m: pill(m, HAS_FFMPEG, "READY" if HAS_FFMPEG else "MISSING"))
+        finish(c)
+
         c = section("Privacy", "Your activity stays on this PC.")
         points = (
             ("check", "No account, no ads, no analytics or tracking. The app never sends anything about you "
@@ -2245,18 +2259,9 @@ class App(ctk.CTk):
             c.next_row = r + 1
         finish(c)
 
-        c = section("About & maintenance", "Keep the download engine up to date.")
+        c = section("About", "Version, project page and where your data is kept.")
         row(c, f"YT Downloader {__version__}", "github.com/vipinkmz1997/youtube_downloader",
             lambda m: self.ghost(m, "Project page", lambda: webbrowser.open(PROJECT_URL), "link", height=36))
-        self.update_btn, self.update_label = row(
-            c, f"yt-dlp {yt_dlp.version.__version__}",
-            "Update when downloads start failing. Websites change often.",
-            lambda m: self.primary(m, "Update yt-dlp", self.update_ytdlp, "retry", height=36, width=150))
-        row(c, "ffmpeg", shutil.which("ffmpeg") or "Not found. Install ffmpeg for HD quality and audio conversion.",
-            lambda m: ctk.CTkLabel(m, text="READY" if HAS_FFMPEG else "MISSING", font=self.F["caption"],
-                                   text_color=GREEN if HAS_FFMPEG else RED,
-                                   fg_color=GREEN_SOFT if HAS_FFMPEG else RED_SOFT, corner_radius=6, height=24,
-                                   width=70))
         row(c, "App data", "Settings, history and unfinished downloads.",
             lambda m: self.ghost(m, "Open folder", lambda: self._open_folder(DATA_DIR), "folder", height=36))
         finish(c)

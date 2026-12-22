@@ -22,7 +22,8 @@ First release.
 
 **Look and feel**
 - Modern dark and light themes with an indigo accent, Windows 11 fonts and drawn icons
-- Sidebar navigation with a queue counter and a yt-dlp / ffmpeg status card
+- Sidebar navigation with a queue counter
+- Settings → Download engine shows the yt-dlp version (with one-click update) and whether ffmpeg is ready
 - Settings grouped into sections, including a plain-language Privacy summary
 
 **Installation**
@@ -32,4 +33,3 @@ First release.
 - Sharp app icon in the title bar and on the taskbar, with taskbar pinning
 - Runs on PCs with Smart App Control turned on
 - Settings and history kept in `%LOCALAPPDATA%\YT Downloader`
-- One-click **Update yt-dlp** in Settings
