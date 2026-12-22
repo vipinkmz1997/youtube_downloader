@@ -875,15 +875,24 @@ class App(ctk.CTk):
             pass
 
     # ------------------------------------------------------- design helpers
-    def icon(self, name, size=18, color="auto"):
-        """Drawn icon that follows the light/dark theme. color: auto | white | (light, dark)."""
-        key = (name, size, str(color))
+    def icon(self, name, size=18, color="auto", nudge=0):
+        """Drawn icon that follows the light/dark theme. color: auto | white | (light, dark).
+        nudge moves the glyph down by that many pixels, to line it up with text beside it."""
+        key = (name, size, str(color), nudge)
         if key not in self._icons:
             pair = {"auto": TEXT2, "white": ("#FFFFFF", "#FFFFFF")}.get(color, color) \
                 if isinstance(color, str) else color
-            self._icons[key] = ctk.CTkImage(light_image=_draw_icon(name, _hex_rgba(pair[0]), size),
-                                            dark_image=_draw_icon(name, _hex_rgba(pair[1]), size),
-                                            size=(size, size))
+
+            def make(hexcol):
+                img = _draw_icon(name, _hex_rgba(hexcol), size)
+                if not nudge:
+                    return img
+                k = img.height // size  # icons are drawn at 2x
+                out = Image.new("RGBA", (img.width, img.height + 2 * nudge * k), (0, 0, 0, 0))
+                out.paste(img, (0, 2 * nudge * k))
+                return out
+            self._icons[key] = ctk.CTkImage(light_image=make(pair[0]), dark_image=make(pair[1]),
+                                            size=(size, size + 2 * nudge))
         return self._icons[key]
 
     def _dot_img(self, color, size=8):
@@ -922,8 +931,8 @@ class App(ctk.CTk):
         return ctk.CTkFrame(master, fg_color=CARD, border_width=1, border_color=BORDER, **kw)
 
     def ghost(self, master, text, cmd, icon=None, color=TEXT2, height=36, border=True, tip=None, **kw):
-        b = ctk.CTkButton(master, text=(" " + text) if icon and text else text, command=cmd,
-                          image=self.icon(icon, 15, color) if icon else None, compound="left",
+        b = ctk.CTkButton(master, text=text, command=cmd,
+                          image=self.icon(icon, 15, color, nudge=1 if text else 0) if icon else None, compound="left",
                           fg_color="transparent", hover_color=HOVER, text_color=color,
                           border_width=1 if border else 0, border_color=BORDER, height=height,
                           width=kw.pop("width", height if not text else 40), font=self.F["button"],
@@ -933,16 +942,17 @@ class App(ctk.CTk):
         return b
 
     def soft(self, master, text, cmd, icon=None, height=34, **kw):
-        return ctk.CTkButton(master, text=(" " + text) if icon else text, command=cmd,
-                             image=self.icon(icon, 14, ACCENT_TEXT) if icon else None, compound="left",
+        return ctk.CTkButton(master, text=text, command=cmd,
+                             image=self.icon(icon, 14, ACCENT_TEXT, nudge=1) if icon else None, compound="left",
                              fg_color=ACCENT_SOFT, hover_color=ACCENT_SOFT_HOVER, text_color=ACCENT_TEXT,
                              height=height, width=kw.pop("width", 40), font=self.F["button"],
                              corner_radius=10, **kw)
 
     def primary(self, master, text, cmd, icon=None, height=40, font=None, icon_size=16, **kw):
-        return ctk.CTkButton(master, text=(" " + text) if icon else text, command=cmd,
-                             image=self.icon(icon, icon_size, "white") if icon else None, compound="left",
+        return ctk.CTkButton(master, text=text, command=cmd,
+                             image=self.icon(icon, icon_size, "white", nudge=1) if icon else None, compound="left",
                              height=height, width=kw.pop("width", 40), font=font or self.F["button"],
+                             text_color_disabled=("#D6D4FB", "#D9D8FF"),
                              corner_radius=kw.pop("corner_radius", 10), **kw)
 
     def switch(self, master, var):
@@ -1063,7 +1073,7 @@ class App(ctk.CTk):
         page.grid_columnconfigure(0, weight=1)
         page.grid_rowconfigure(2, weight=1)
         _, actions = self._header(page, "Download", "Paste a link, preview it, and choose how to save it.")
-        ctk.CTkButton(actions, text=" Supported sites", image=self.icon("globe", 15, ACCENT_TEXT), compound="left",
+        ctk.CTkButton(actions, text="Supported sites", image=self.icon("globe", 15, ACCENT_TEXT, nudge=1), compound="left",
                       fg_color="transparent", hover_color=ACCENT_SOFT, text_color=ACCENT_TEXT,
                       font=self.F["button"], height=34, width=40, command=self.open_sites).pack(side="right")
 
@@ -1080,7 +1090,7 @@ class App(ctk.CTk):
         self.ghost(btns, "Paste", self.paste_url, "paste", height=48).pack(side="left")
         self.ghost(btns, "Batch", self.open_batch, "batch", height=48,
                    tip="Add many links at once").pack(side="left", padx=8)
-        self.fetch_btn = self.primary(btns, "Fetch", self.fetch, "search", height=48, width=128)
+        self.fetch_btn = self.primary(btns, "Fetch", self.fetch, "search", height=48, width=100)
         self.fetch_btn.pack(side="left")
         st = ctk.CTkFrame(bar, fg_color="transparent")
         st.grid(row=1, column=0, columnspan=2, sticky="we", padx=22, pady=(0, 16))
@@ -1348,7 +1358,7 @@ class App(ctk.CTk):
         is_pl = playlist if playlist is not None else (
             "list=" in url and "watch?" not in url and "youtu.be/" not in url)
         self.set_status("Fetching info…", "busy")
-        self.fetch_btn.configure(state="disabled", text=" Fetching…")
+        self.fetch_btn.configure(state="disabled")  # the status line says "Fetching info…"
         threading.Thread(target=self._fetch_worker, args=(url, is_pl, self.fetch_token), daemon=True).start()
 
     def _fetch_worker(self, url, is_pl, tok):
@@ -1459,9 +1469,9 @@ class App(ctk.CTk):
         if self.info and self.info.get("_type") == "playlist":
             n = sum(v.get() for v, _, _ in self.pl_vars)
             self.pl_count.configure(text=f"  {n} of {len(self.pl_vars)} selected  ")
-            self.dl_btn.configure(text=f" Download {n} video{'s' if n != 1 else ''}")
+            self.dl_btn.configure(text=f"Download {n} video{'s' if n != 1 else ''}")
         else:
-            self.dl_btn.configure(text=" Download")
+            self.dl_btn.configure(text="Download")
 
     # ------------------------------------------------------------ add jobs
     def gather_choices(self, allow_trim=True):
@@ -2159,7 +2169,7 @@ class App(ctk.CTk):
         self.save_settings()
 
     def update_ytdlp(self):
-        self.update_btn.configure(state="disabled", text=" Updating…")
+        self.update_btn.configure(state="disabled", text="Updating…")
 
         def work():
             try:
@@ -2187,11 +2197,11 @@ class App(ctk.CTk):
                 ev = self.events.get_nowait()
                 kind = ev[0]
                 if kind == "info" and ev[1] == self.fetch_token:
-                    self.fetch_btn.configure(state="normal", text=" Fetch")
+                    self.fetch_btn.configure(state="normal", text="Fetch")
                     self.set_status("Ready. Choose your options, then press Download.", "ok")
                     self._show_info(ev[2], ev[3], ev[4])
                 elif kind == "fetch_error" and ev[1] == self.fetch_token:
-                    self.fetch_btn.configure(state="normal", text=" Fetch")
+                    self.fetch_btn.configure(state="normal", text="Fetch")
                     self.set_status(f"Couldn't load this link: {ev[2]}", "error")
                 elif kind == "job_done":
                     self._on_job_done(ev[1])
@@ -2201,7 +2211,7 @@ class App(ctk.CTk):
                         job.thumb_img = ctk.CTkImage(rounded_image(img, 128, 72, 10), size=(128, 72))
                         job.widgets["thumb"].configure(image=job.thumb_img)
                 elif kind == "update_done":
-                    self.update_btn.configure(state="normal", text=" Update yt-dlp")
+                    self.update_btn.configure(state="normal", text="Update yt-dlp")
                     if self.update_label:
                         self.update_label.configure(text=ev[1])
                     self.show_toast(ev[1], 5000)
