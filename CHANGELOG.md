@@ -5,7 +5,9 @@
 **New: Editor**
 - A new Editor page: open any video or song on your PC, or click **Edit** on a download in History or the Queue
 - Preview with a filmstrip timeline, frame-by-frame stepping and a playhead
-- A timeline with a **video track** and **audio tracks** (add up to 6 with **Add audio track**). Clips stay where you put them: trimming, deleting
+- A timeline with **video tracks** and **audio tracks** (up to 6 of each with **Add video track** and **Add audio
+  track**; the × on a track removes it). Higher video tracks play on top of lower ones, and the + on a video track
+  adds another video file. Clips stay where you put them: trimming, deleting
   or moving a clip leaves a gap, which exports as black (added audio keeps playing). **Close gaps** slides
   the clips back together
 - **Split** (or S) cuts the clip at the playhead in two. Click a clip to select it, **Delete** or **Backspace**
@@ -15,8 +17,10 @@
   delete it like a video clip, with its own volume
 - **Mute the video's own sound** with the speaker button on the video track, and mute any audio track the
   same way
-- **Separate audio** puts the video's sound on its own audio track, so it can be moved, trimmed or deleted
-  apart from the picture. Sound clips can be dragged between audio tracks
+- **Right-click a clip** for Separate audio, Split at playhead, Copy to a new track and Delete clip.
+  **Separate audio** puts that clip's sound on an audio track, so it can be moved, trimmed or deleted apart
+  from the picture (the Separate audio button in the panel does every clip). Clips can be dragged between
+  tracks of the same kind
 - Crop to 16:9, 9:16, 1:1 or 4:5 (drag the box to choose what's kept), rotate and flip
 - Speed from 0.25× to 2× (sound keeps its pitch), volume up to 200%, mute, fade in and fade out
 - Brightness, contrast and colour
