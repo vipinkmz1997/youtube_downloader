@@ -56,6 +56,22 @@ try:
 except ImportError:
     pass
 
+try:  # drag and drop of files from Explorer (optional: the app works without it)
+    from tkinterdnd2 import DND_FILES, TkinterDnD
+    _DND_BASE = (TkinterDnD.DnDWrapper,)
+except ImportError:
+    DND_FILES, TkinterDnD, _DND_BASE = None, None, ()
+
+VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi", ".wmv", ".flv", ".ts", ".mpg", ".mpeg", ".3gp"}
+SOUND_EXTS = {".mp3", ".m4a", ".aac", ".wav", ".flac", ".opus", ".ogg", ".wma"}
+SUB_EXTS = {".srt", ".vtt", ".ass", ".ssa"}
+
+
+def file_kind(path):
+    ext = os.path.splitext(path)[1].lower()
+    return "video" if ext in VIDEO_EXTS else "sound" if ext in SOUND_EXTS else "subs" if ext in SUB_EXTS else "other"
+
+
 # ----------------------------------------------------------------- constants
 SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
 HISTORY_FILE = os.path.join(DATA_DIR, "history.json")
@@ -961,7 +977,7 @@ STATUS_STYLE = {
 }
 
 
-class App(ctk.CTk):
+class App(ctk.CTk, *_DND_BASE):
     def __init__(self):
         self.settings = {**DEFAULT_SETTINGS, **load_json(SETTINGS_FILE, {})}
         probe = tk.Tk()
@@ -1046,12 +1062,159 @@ class App(ctk.CTk):
                                   font=self.F["body_semi"], height=44)
 
         self._build_context_menu()
+        self._setup_drop()
         self.bind("<Control-Return>", lambda e: self.add_current())
         self.bind("<Control-l>", lambda e: (self.url_entry.focus_set(), self.url_entry.select_range(0, "end")))
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self.show_page("download")
         self.restore_unfinished()
         self.after(100, self.poll)
+
+    # ------------------------------------------------------ dropping files from Explorer
+    def _setup_drop(self):
+        self.drop_ok = False
+        if TkinterDnD is None:
+            return
+        try:
+            TkinterDnD._require(self)
+            self.drop_target_register(DND_FILES)
+        except Exception:  # noqa: BLE001  (the library could not load: the app works without it)
+            return
+        self.drop_ok = True
+        self.drop_hint = ctk.CTkLabel(self, text="", corner_radius=12, fg_color=ACCENT, text_color="#FFFFFF",
+                                      font=self.F["body_semi"], height=42)
+        self.drop_files = []
+        self.dnd_bind("<<DropEnter>>", self._drop_enter)
+        self.dnd_bind("<<DropPosition>>", self._drop_position)
+        self.dnd_bind("<<DropLeave>>", self._drop_leave)
+        self.dnd_bind("<<Drop>>", self._drop)
+
+    def _drop_paths(self, data):
+        try:
+            return [os.path.normpath(p) for p in self.tk.splitlist(data or "")]
+        except tk.TclError:
+            return []
+
+    def _drop_target(self, x_root, y_root):
+        """Where a drop at this point lands: ("track", row, T), ("editor",) or ("app",)."""
+        if self.current_page == "editor" and self.ed:
+            tl = self.ed_tl
+            x, y = x_root - tl.winfo_rootx(), y_root - tl.winfo_rooty()
+            if 0 <= x < tl.winfo_width() and 0 <= y < tl.winfo_height():
+                row = self._ed_row(y)
+                if row and row not in ("add", "s"):
+                    return ("track", row, self._ed_T_at(max(x, self._ed_geo()["x0"])))
+            return ("editor",)
+        return ("app",)
+
+    def _drop_plan(self, paths, x_root, y_root):
+        """(what the hint says, what the drop does) for these files at this point."""
+        files = [p for p in paths if os.path.isfile(p)]
+        if paths and not files:
+            return "Drop a file, not a folder", None
+        if not editor_engine.available():
+            return "The editor needs ffmpeg. Run Install.bat again to add it.", None
+        if not files:  # Windows may only say what's being dragged once it's dropped
+            return "Drop to open in the editor", ("unknown",)
+        p = files[0]
+        kind = file_kind(p)
+        has_v = bool(self.ed) and self.ed_info["has_video"]
+        if kind == "subs":
+            if has_v:
+                return "Drop to add these subtitles", ("subs", p)
+            return "Open a video first, then drop its subtitles on it", None
+        if kind == "other":
+            return "That isn't a video, song or subtitle file", None
+        if not self.ed:
+            return f"Drop to open {shorten(os.path.basename(p), 40)} in the editor", ("open", p)
+        where = self._drop_target(x_root, y_root)
+        if where[0] == "track":
+            row, T = where[1], where[2]
+            name = self._ed_track_name(row)
+            if row[0] == "v" and kind == "video" and has_v:
+                return f"Drop to add it to {name} at {fmt_clock(T)}", ("video", p, row, T)
+            if row[0] == "a":
+                what = "its sound" if kind == "video" else "it"
+                return f"Drop to add {what} to {name} at {fmt_clock(T)}", ("sound", p, row, T)
+            return "Sound goes on an audio track: drop it on Audio 1", None
+        return f"Drop to open {shorten(os.path.basename(p), 32)} or add it to your edit", ("choose", p, kind)
+
+    def _drop_show(self, text, x_root=None, y_root=None, plan=None):
+        self.drop_hint.configure(text=f"   {text}   ",
+                                 fg_color=ACCENT if plan else ("#475467", "#3A404C"))
+        self.drop_hint.place(relx=0.5, rely=1.0, y=-26, anchor="s")
+        self.drop_hint.lift()
+        if self.ed:
+            cv = self.ed_tl
+            cv.delete("drop")
+            if plan and plan[0] in ("video", "sound"):
+                g = self._ed_geo()
+                y0, y1 = g["rows"][plan[2]]
+                x = self._ed_x(plan[3])
+                acc = self._ed_color(ACCENT)
+                cv.create_rectangle(g["x0"] - 4 * g["sf"], y0, g["x1"] + 4 * g["sf"], y1, outline=acc,
+                                    width=2, dash=(6, 4), tags=("drop",))
+                cv.create_line(x, y0 - 4, x, y1 + 4, fill=acc, width=3, tags=("drop",))
+
+    def _drop_clear(self):
+        self.drop_hint.place_forget()
+        if self.ed:
+            self.ed_tl.delete("drop")
+
+    def _drop_enter(self, e):
+        self.drop_files = self._drop_paths(e.data)
+        return self._drop_position(e)
+
+    def _drop_position(self, e):
+        text, plan = self._drop_plan(self.drop_files, e.x_root, e.y_root)
+        self._drop_show(text, e.x_root, e.y_root, plan)
+        return e.action if plan else "refuse_drop"
+
+    def _drop_leave(self, e):
+        self._drop_clear()
+        return e.action
+
+    def _drop(self, e):
+        self._drop_clear()
+        paths = self._drop_paths(e.data)
+        self.handle_drop(paths, e.x_root, e.y_root)
+        return e.action
+
+    def handle_drop(self, paths, x_root, y_root):
+        text, plan = self._drop_plan(paths, x_root, y_root)
+        if not plan or plan[0] == "unknown":
+            if paths:
+                self.show_toast(text if not plan else "Nothing to open there", 4000)
+            return
+        files = [p for p in paths if os.path.isfile(p)]
+        if len(files) > 1:
+            self.show_toast("Dropped several files: using the first one", 3500)
+        kind = plan[0]
+        if kind == "open":
+            self.ed_load(plan[1])
+        elif kind == "subs":
+            self.show_page("editor")
+            self._ed_read_sub_file(plan[1])
+        elif kind == "video":
+            self._ed_add_video_path(plan[1], plan[3], plan[2])
+        elif kind == "sound":
+            self._ed_add_audio_path(plan[1], plan[3], plan[2])
+        elif kind == "choose":
+            p, fk = plan[1], plan[2]
+            self.show_page("editor")
+            name = shorten(os.path.basename(p), 30)
+            items = [{"label": f"Open {name}", "icon": "folder", "hint": "New edit",
+                      "command": lambda: self.ed_load(p)}, None]
+            if fk == "video" and self.ed_info["has_video"]:
+                end = editor_engine.clip_end(self.ed, self.ed["clips"][-1], "v") if self.ed["clips"] else 0.0
+                items += [{"label": "Add to the end of Video 1", "icon": "video",
+                           "command": lambda: self._ed_add_video_path(p, end, "v")},
+                          {"label": "Add on a new video track", "icon": "plus", "hint": "At the playhead",
+                           "command": lambda: self._ed_drop_new_track(p)}]
+            items.append({"label": "Add its sound to Audio 1" if fk == "video" else "Add to Audio 1",
+                          "icon": "music", "hint": "At the playhead",
+                          "command": lambda: self._ed_add_audio_path(p, self.ed_t, "a0")})
+            self.popup.show(x_root, y_root, items)
 
     # ------------------------------------------------------ right-click menu
     def _build_context_menu(self):
@@ -3286,9 +3449,10 @@ class App(ctk.CTk):
         path = filedialog.askopenfilename(
             title="Add subtitles", initialdir=os.path.dirname(self.ed_info["path"]),
             filetypes=[("Subtitle files", "*.srt *.vtt *.ass *.ssa"), ("All files", "*.*")])
-        if not path:
-            return
-        path = os.path.normpath(path)
+        if path:
+            self._ed_read_sub_file(os.path.normpath(path))
+
+    def _ed_read_sub_file(self, path):
         tok = self.ed_token
 
         def work():
@@ -3470,10 +3634,20 @@ class App(ctk.CTk):
         path = filedialog.askopenfilename(
             title="Add a video", filetypes=[("Video files", "*.mp4 *.mkv *.webm *.mov *.avi *.m4v"),
                                             ("All files", "*.*")])
-        if not path:
+        if path:
+            self._ed_add_video_path(os.path.normpath(path), self.ed_t, key)
+
+    def _ed_drop_new_track(self, path):
+        if len(self.ed["vtracks"]) >= 5:
+            self.show_toast("Up to 6 video tracks")
             return
-        path = os.path.normpath(path)
-        tok, at = self.ed_token, self.ed_t
+        self._ed_push(None)
+        key = editor_engine.add_video_track(self.ed)
+        self._ed_timeline_resized()
+        self._ed_add_video_path(path, self.ed_t, key)
+
+    def _ed_add_video_path(self, path, at, key):
+        tok = self.ed_token
 
         def work():
             try:
@@ -3509,10 +3683,11 @@ class App(ctk.CTk):
             title="Add music or another sound",
             filetypes=[("Sound and video files", "*.mp3 *.m4a *.aac *.wav *.flac *.opus *.ogg *.wma *.mp4 *.mkv "
                                                  "*.webm *.mov"), ("All files", "*.*")])
-        if not path:
-            return
-        path = os.path.normpath(path)
-        tok, at = self.ed_token, self.ed_t
+        if path:
+            self._ed_add_audio_path(os.path.normpath(path), self.ed_t, key)
+
+    def _ed_add_audio_path(self, path, at, key):
+        tok = self.ed_token
 
         def work():
             try:

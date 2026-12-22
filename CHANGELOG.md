@@ -15,6 +15,9 @@
   after it). Drag a selected clip's edges to trim it
 - **Add audio** (the + on the audio track): music or any sound file, with its waveform. Move, trim, split and
   delete it like a video clip, with its own volume
+- **Drag and drop files** from File Explorer: drop a video or song anywhere to open it, drop it on a track to
+  add it there (a video dropped on an audio track adds its sound), or drop a subtitle file to attach it. While
+  editing, dropping elsewhere asks whether to open the file or add it to your edit. A hint shows what will happen
 - **Subtitles:** attach an .srt, .vtt or .ass file, or use the subtitles already inside the video (kept
   automatically, so edits no longer drop them). **Burn into picture** (always shown, in Small, Medium or Large) or
   **Subtitle track** (viewers can turn it on or off). Every line follows your cuts, moves and speed changes, a
