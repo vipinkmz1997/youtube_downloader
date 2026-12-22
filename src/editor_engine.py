@@ -183,6 +183,9 @@ def new_edit(info):
         # subtitles: None, or {"name", "cues": [[start, end, text], ...] in the original file's time,
         # "mode": one of SUB_MODES, "size": one of SUB_SIZES, "offset": seconds}
         "subs": None,
+        # text on the picture: clips on the "t" lane, each {"a": 0, "b": seconds shown, "at", "text", "size",
+        # "color", "style", "x", "y" (centre, 0-1 of the picture), "fade"}
+        "texts": [],
         "format": "MP4" if info["has_video"] else "MP3",
         "quality": QUALITY["MP4" if info["has_video"] else "MP3"][0],
     }
@@ -211,6 +214,8 @@ def track(edit, t):
     "a0", "a1"... the audio tracks."""
     if t == "v":
         return edit["clips"]
+    if t == "t":
+        return edit.setdefault("texts", [])
     if t[0] == "v":
         return edit["vtracks"][int(t[1:]) - 1]["clips"]
     return edit["audio"][int(t[1:])]["clips"]
@@ -242,7 +247,7 @@ def is_empty(edit):
 
 
 def timeline_end(edit):
-    ends = [clip_end(edit, c, t) for t in track_keys(edit) for c in track(edit, t)]
+    ends = [clip_end(edit, c, t) for t in track_keys(edit) + ["t"] for c in track(edit, t)]
     return max(ends, default=0.0)
 
 
@@ -478,7 +483,7 @@ def is_fast(info, edit):
         return False
     c = edit["clips"][0]
     burned = edit.get("subs") and edit["subs"].get("mode") != SUB_MODES[1]  # a subtitle track can be added as is
-    if burned or c.get("muted") or c.get("path", info["path"]) != info["path"] \
+    if burned or edit.get("texts") or c.get("muted") or c.get("path", info["path"]) != info["path"] \
             or any(ln["clips"] for ln in edit.get("vtracks", [])):
         return False
     start = ranges[0][0]
@@ -640,6 +645,67 @@ def cleanup():
         _remove(_TEMP.pop())
 
 
+TEXT_SIZES = {"Small": 0.05, "Medium": 0.075, "Large": 0.11, "Huge": 0.16}  # of the picture's height
+TEXT_STYLES = ("Outline", "Box", "Shadow", "Plain")
+TEXT_COLORS = ("#FFFFFF", "#FFD60A", "#FF453A", "#32D74B", "#0A84FF", "#BF5AF2", "#000000")
+TEXT_FADE = 0.3
+
+
+def new_text(at, text="Your text", dur=3.0):
+    return {"a": 0.0, "b": dur, "at": round(at, 3), "text": text, "size": "Medium", "color": "#FFFFFF",
+            "style": "Outline", "x": 0.5, "y": 0.5, "fade": True}
+
+
+def text_font(text):
+    """A bold font file that has the letters used (Indian scripts need Nirmala UI)."""
+    fonts = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
+    if any("\u0900" <= ch <= "\u0DFF" for ch in text):
+        return os.path.join(fonts, "Nirmala.ttc")
+    return os.path.join(fonts, "segoeuib.ttf")
+
+
+def text_px(item, h):
+    return max(8, int(h * TEXT_SIZES.get(item.get("size"), 0.075)))
+
+
+def _esc(path):
+    return path.replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+
+
+def _text_filters(edit, h):
+    """drawtext filters for the text items, for a picture h pixels tall."""
+    out = []
+    for c in sorted(edit.get("texts") or [], key=lambda c: c["at"]):
+        if not c.get("text", "").strip():
+            continue
+        a, b = c["at"], clip_end(edit, c, "t")
+        fd, path = tempfile.mkstemp(prefix="yt-editor-", suffix=".txt")
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:  # \r\n would show as two line breaks
+            f.write(c["text"].replace("\r", ""))
+        _TEMP.append(path)
+        px = text_px(c, h)
+        col = c.get("color", "#FFFFFF").lstrip("#")
+        f = [f"fontfile='{_esc(text_font(c['text']))}'", f"textfile='{_esc(path)}'", "expansion=none",
+             f"fontsize={px}", f"fontcolor=0x{col}", "text_align=C",
+             f"x='clip(w*{c.get('x', 0.5):.4f}-text_w/2,0,w-text_w)'",
+             f"y='clip(h*{c.get('y', 0.5):.4f}-text_h/2,0,h-text_h)'",
+             f"enable='between(t,{a:.3f},{b:.3f})'"]
+        style = c.get("style", "Outline")
+        if style == "Outline":
+            f += [f"borderw={max(1, round(px / 14))}", "bordercolor=black"]
+        elif style == "Box":
+            f += ["box=1", "boxcolor=black@0.6", f"boxborderw={max(2, round(px * 0.3))}"]
+        elif style == "Shadow":
+            f += ["shadowcolor=black@0.75", f"shadowx={max(1, round(px / 16))}", f"shadowy={max(1, round(px / 16))}"]
+        start = a - c["a"]  # where the text really begins (earlier when the view starts part way, as when previewing)
+        if c.get("fade", True) and b - start > 3 * TEXT_FADE:
+            fd_ = TEXT_FADE
+            f.append(f"alpha='if(lt(t,{start + fd_:.3f}),max(t-{start:.3f},0)/{fd_},"
+                     f"if(gt(t,{b - fd_:.3f}),({b:.3f}-t)/{fd_},1))'")
+        out.append("drawtext=" + ":".join(f))
+    return out
+
+
 def _burn_filter(path, size):
     p = path.replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
     style = (f"FontName=Segoe UI,FontSize={SUB_SIZES.get(size, 19)},Bold=1,PrimaryColour=&H00FFFFFF,"
@@ -711,7 +777,7 @@ def from_time(edit, T):
     """A copy of the edit that starts at timeline time T (for previewing from the playhead)."""
     import copy
     e = copy.deepcopy(edit)
-    for t in track_keys(e):
+    for t in track_keys(e) + ["t"]:
         keep = []
         for c in track(e, t):
             sp = clip_speed(e, c, t)
@@ -856,10 +922,11 @@ def build_command(info, edit, out, preview=None, box=(960, 640)):
             vf += [f"fps={PREVIEW_FPS}", f"scale={pw}:{ph}", "format=rgb24"]
             g.append(f"{base}{','.join(vf)}[vout]")
         elif fmt == "GIF":
-            tw, _ = _target_box(info, edit)
+            tw, th = _target_box(info, edit)
             vf += [f"fps={GIF_FPS}", f"scale={tw}:-2:flags=lanczos"]
             if burn:
                 vf.append(_burn_filter(_srt_file(cues), edit["subs"].get("size")))
+            vf += _text_filters(edit, th)
             vf.append("split[g1][g2]")
             g.append(f"{base}{','.join(vf)}")
             g.append("[g1]palettegen=stats_mode=diff[pal]")
@@ -869,6 +936,7 @@ def build_command(info, edit, out, preview=None, box=(960, 640)):
             vf.append(f"scale={tw}:{th}:flags=lanczos")
             if burn:
                 vf.append(_burn_filter(_srt_file(cues), edit["subs"].get("size")))
+            vf += _text_filters(edit, th)
             vf.append("format=rgb24" if fmt == "PNG" else "format=yuv420p")
             g.append(f"{base}{','.join(vf)}[vout]")
         maps += ["-map", "[vout]"]

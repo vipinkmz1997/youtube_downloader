@@ -436,6 +436,9 @@ def _draw_icon(name, rgba, px):
         d.rounded_rectangle(P((6, 14), (94, 86)), radius=int(12 * k), outline=255, width=int(9 * k))
         d.polygon(P((16, 78), (40, 46), (58, 66), (68, 56), (86, 78)), fill=255)
         d.ellipse(P((60, 24), (76, 40)), fill=255)
+    elif name == "text":
+        line([(14, 16), (86, 16)], 12)
+        line([(50, 16), (50, 88)], 12)
     elif name == "rotate":
         d.arc(P((12, 16), (84, 88)), start=120, end=400, fill=255, width=int(10 * k))
         d.polygon(P((62, 4), (94, 26), (60, 44)), fill=255)
@@ -1121,7 +1124,7 @@ class App(ctk.CTk, *_DND_BASE):
             x, y = x_root - tl.winfo_rootx(), y_root - tl.winfo_rooty()
             if 0 <= x < tl.winfo_width() and 0 <= y < tl.winfo_height():
                 row = self._ed_row(y)
-                if row and row not in ("add", "s"):
+                if row and row not in ("add", "s", "t"):
                     return ("track", row, self._ed_T_at(max(x, self._ed_geo()["x0"])))
             return ("editor",)
         return ("app",)
@@ -2537,7 +2540,7 @@ class App(ctk.CTk, *_DND_BASE):
         self.ed_canvas.bind("<Configure>", lambda e: self._ed_draw_preview())
         self.ed_canvas.bind("<ButtonPress-1>", self._ed_crop_press)
         self.ed_canvas.bind("<B1-Motion>", self._ed_crop_move)
-        self.ed_canvas.bind("<ButtonRelease-1>", lambda e: setattr(self, "ed_drag", None))
+        self.ed_canvas.bind("<ButtonRelease-1>", self._ed_preview_release)
 
         tl = self.card(left)
         tl.grid(row=1, column=0, sticky="we", pady=(12, 0))
@@ -2629,6 +2632,48 @@ class App(ctk.CTk, *_DND_BASE):
             self.ed_sliders[key] = (s, val, fmt)
 
         self.ed_sliders = {}
+        c = section("Text")
+        c.grid_columnconfigure(1, weight=1)
+        tr = ctk.CTkFrame(c, fg_color="transparent")
+        tr.grid(row=1, column=0, columnspan=2, sticky="we", padx=12, pady=(0, 8))
+        self.ed_text_add = self.soft(tr, "Add text", self.ed_add_text, "plus", height=32)
+        self.ed_text_add.pack(side="left")
+        Tooltip(self.ed_text_add, "Add a title or any text at the playhead (T)", self.fonts["text"])
+        self.ed_text_status = ctk.CTkLabel(tr, text="", font=self.F["small"], text_color=MUTED, anchor="w",
+                                           justify="left", wraplength=150)
+        self.ed_text_status.pack(side="left", padx=(10, 0))
+        self.ed_text_box = ctk.CTkTextbox(c, height=64, font=self.F["body"], fg_color=INPUT, border_width=1,
+                                          border_color=INPUT_BORDER, corner_radius=8, wrap="word")
+        self.ed_text_box.grid(row=2, column=0, columnspan=2, sticky="we", padx=12)
+        self.ed_text_box.bind("<KeyRelease>", lambda e: self._ed_text_typed())
+        self.ed_text_size = ctk.CTkSegmentedButton(c, values=list(editor_engine.TEXT_SIZES), height=30,
+                                                   font=self.F["small"], command=lambda v: self._ed_text_set("size", v))
+        self.ed_text_size.grid(row=3, column=0, columnspan=2, sticky="we", padx=12, pady=(8, 0))
+        self.ed_text_style = ctk.CTkSegmentedButton(c, values=list(editor_engine.TEXT_STYLES), height=30,
+                                                    font=self.F["small"],
+                                                    command=lambda v: self._ed_text_set("style", v))
+        self.ed_text_style.grid(row=4, column=0, columnspan=2, sticky="we", padx=12, pady=(8, 0))
+        sw = ctk.CTkFrame(c, fg_color="transparent")
+        sw.grid(row=5, column=0, columnspan=2, sticky="we", padx=12, pady=(10, 0))
+        self.ed_text_swatches = {}
+        for col in editor_engine.TEXT_COLORS:
+            b = ctk.CTkButton(sw, text="", width=26, height=26, corner_radius=13, fg_color=col, hover_color=col,
+                              border_width=2, border_color=BORDER_STRONG,
+                              command=lambda v=col: self._ed_text_set("color", v))
+            b.pack(side="left", padx=(0, 7))
+            self.ed_text_swatches[col] = b
+        self.ed_text_pos = ctk.CTkSegmentedButton(c, values=["Top", "Middle", "Bottom"], height=30,
+                                                  font=self.F["small"], command=self._ed_text_place)
+        self.ed_text_pos.grid(row=6, column=0, columnspan=2, sticky="we", padx=12, pady=(10, 0))
+        self.ed_text_fade = tk.BooleanVar(value=True)
+        self.ed_text_fade_cb = ctk.CTkCheckBox(c, text="Fade in and out", variable=self.ed_text_fade,
+                                               font=self.F["body"], checkbox_width=18, checkbox_height=18,
+                                               command=lambda: self._ed_text_set("fade", self.ed_text_fade.get()))
+        self.ed_text_fade_cb.grid(row=7, column=0, columnspan=2, sticky="w", padx=14, pady=(10, 0))
+        self.ed_text_hint = ctk.CTkLabel(c, text="", font=self.F["small"], text_color=MUTED, height=18, anchor="w",
+                                         justify="left", wraplength=250)
+        self.ed_text_hint.grid(row=8, column=0, columnspan=2, sticky="w", padx=16, pady=(6, 14))
+
         c = section("Crop and rotate")
         self.ed_aspect = ctk.CTkSegmentedButton(c, values=list(editor_engine.ASPECTS), height=32,
                                                 font=self.F["small"], command=self._ed_set_aspect)
@@ -2730,7 +2775,7 @@ class App(ctk.CTk, *_DND_BASE):
                         ("<plus>", lambda: self.ed_zoom_by(1.6)), ("<equal>", lambda: self.ed_zoom_by(1.6)),
                         ("<minus>", lambda: self.ed_zoom_by(1 / 1.6)),
                         ("<Delete>", self.ed_delete_clip), ("<BackSpace>", self.ed_delete_clip),
-                        ("<s>", self.ed_split)):
+                        ("<s>", self.ed_split), ("<t>", self.ed_add_text)):
             self.bind(seq, lambda e, f=fn: self._ed_key(f), add="+")
         self.bind("<Control-o>", lambda e: self.current_page == "editor" and self.ed_open_dialog(), add="+")
         # with Shift: redo / save as (without Shift these keys arrive in capitals when Caps Lock is on)
@@ -3041,10 +3086,9 @@ class App(ctk.CTk, *_DND_BASE):
             cv.configure(cursor="fleur")
         else:
             cv.configure(cursor="arrow")
-        if box:
-            self._ed_draw_cue(cv, x0 + box[0], y0 + box[1], box[2] - box[0], box[3] - box[1])
-        else:
-            self._ed_draw_cue(cv, x0, y0, w, h)
+        area = (x0 + box[0], y0 + box[1], box[2] - box[0], box[3] - box[1]) if box else (x0, y0, w, h)
+        self._ed_draw_cue(cv, *area)
+        self._ed_draw_texts(cv, *area)
 
     def _ed_draw_cue(self, cv, x0, y0, w, h):
         """The subtitle line at the playhead, drawn the way the export shows it."""
@@ -3065,12 +3109,39 @@ class App(ctk.CTk, *_DND_BASE):
                                    justify="center", width=w * 0.92)
         cv.create_text(x, y, text=text, font=font, fill="#FFFFFF", anchor="s", justify="center", width=w * 0.92)
 
+    def _ed_preview_release(self, e):
+        moved_text = self.ed_drag and self.ed_drag[0] == "text"
+        self.ed_drag = None
+        if moved_text:
+            self._ed_changed()
+            self._ed_sync_text()
+
     def _ed_crop_press(self, e):
+        i = self._ed_text_hit(e) if self.ed and not self.ed_playing else None
+        if i is not None:
+            c = self.ed["texts"][i]
+            self.ed_sel = ("t", i)
+            self._ed_push(f"text-move-{i}")
+            self.ed_drag = ("text", i, e.x, e.y, c["x"], c["y"])
+            self._ed_sync_text()
+            self._ed_draw_timeline()
+            self._ed_draw_preview()
+            return
         if self.ed and editor_engine.crop_rect(self.ed_info, self.ed):
             self._ed_push("crop-move")
             self.ed_drag = ("crop", e.x, e.y, self.ed["cx"], self.ed["cy"])
 
     def _ed_crop_move(self, e):
+        if self.ed_drag and self.ed_drag[0] == "text":
+            _, i, x, y, tx, ty = self.ed_drag
+            _, _, w, h = self.ed_text_area
+            c = self.ed["texts"][i]
+            c["x"] = round(min(max(tx + (e.x - x) / max(w, 1), 0.0), 1.0), 4)
+            c["y"] = round(min(max(ty + (e.y - y) / max(h, 1), 0.0), 1.0), 4)
+            if abs(c["x"] - 0.5) < 0.015:  # click to the centre line
+                c["x"] = 0.5
+            self._ed_draw_preview()
+            return
         if not self.ed_drag or self.ed_drag[0] != "crop" or not hasattr(self, "ed_view"):
             return
         _, x, y, cx, cy = self.ed_drag
@@ -3089,6 +3160,8 @@ class App(ctk.CTk, *_DND_BASE):
     def _ed_track_name(self, k):
         if k == "s":
             return "Subtitles"
+        if k == "t":
+            return "Text"
         if k == "v":
             return "Video 1"
         return f"Video {int(k[1:]) + 1}" if k[0] == "v" else f"Audio {int(k[1:]) + 1}"
@@ -3099,7 +3172,8 @@ class App(ctk.CTk, *_DND_BASE):
         if not self.ed:
             return ["v", "a0"]
         subs = ["s"] if self.ed.get("subs") and self.ed_info["has_video"] else []
-        return list(reversed(E.video_keys(self.ed))) + subs + [k for k in E.track_keys(self.ed) if k[0] == "a"]
+        text = ["t"] if self.ed_info["has_video"] else []
+        return text + list(reversed(E.video_keys(self.ed))) + subs + [k for k in E.track_keys(self.ed) if k[0] == "a"]
 
     def _ed_geo(self):
         """Pixel layout of the timeline canvas: a ruler, the tracks, and a row to add tracks."""
@@ -3107,7 +3181,7 @@ class App(ctk.CTk, *_DND_BASE):
         g = {"sf": sf, "hw": int(150 * sf), "rh": int(20 * sf), "rows": {}}
         y = g["rh"] + int(4 * sf)
         for k in self._ed_row_order():
-            h = int({"v": 54, "s": 28}.get(k[0], 40) * sf)
+            h = int({"v": 54, "s": 28, "t": 32}.get(k[0], 40) * sf)
             g["rows"][k] = (y, y + h)
             y += h + int(6 * sf)
         g["add"] = (y, y + int(22 * sf))
@@ -3230,6 +3304,8 @@ class App(ctk.CTk, *_DND_BASE):
     def _ed_clip_image(self, t, c, w, h):
         """Picture for one clip: film frames for video, a waveform for sound."""
         info = self.ed_info
+        if t == "t":
+            return Image.new("RGB", (w, h), _hex_rgba(self._ed_color(GREEN_SOFT))[:3])
         if t[0] == "v" and info["has_video"]:
             img = Image.new("RGB", (w, h), _hex_rgba(self._ed_color(INPUT))[:3])
             tiles, n, dur = self._ed_tiles_for(c.get("path", info["path"]))
@@ -3274,6 +3350,8 @@ class App(ctk.CTk, *_DND_BASE):
         x = g["hw"] - 12 * sf
         if k == "s":
             return {"remove": (x + 3 * sf, mid)}
+        if k == "t":
+            return {"add": (x, mid)}
         out = {}
         if k[0] == "a" or self.ed_info["has_video"]:
             out["add"] = (x, mid)
@@ -3325,7 +3403,8 @@ class App(ctk.CTk, *_DND_BASE):
             mid = (y0 + y1) // 2
             is_v = k[0] == "v"
             cv.create_image(8 * sf, mid, image=self._ed_icon_photo(
-                "video" if is_v else "cc" if k == "s" else "music", int(13 * sf), muted), anchor="w")
+                "video" if is_v else "cc" if k == "s" else "text" if k == "t" else "music", int(13 * sf), muted),
+                anchor="w")
             cv.create_text(26 * sf, mid, anchor="w", fill=self._ed_color(TEXT2), font=fsemi,
                            text=self._ed_track_name(k))
             if k == "s":
@@ -3348,8 +3427,7 @@ class App(ctk.CTk, *_DND_BASE):
                         cv.create_text(xa + 4 * sf, mid, anchor="w", fill=ink, font=font,
                                        text=first if len(first) <= room else first[:room - 1] + "…")
                 continue
-            ln = E.lane(self.ed, k)
-            off = self.ed["mute"] if k == "v" else ln["mute"]
+            off = self.ed["mute"] if k == "v" else False if k == "t" else E.lane(self.ed, k)["mute"]
             for name, (bx, by) in self._ed_header_buttons(k, g).items():
                 if name == "add":
                     cv.create_oval(bx - r, by - r, bx + r, by + r, fill=self._ed_color(ACCENT_SOFT), outline="")
@@ -3366,7 +3444,8 @@ class App(ctk.CTk, *_DND_BASE):
                     cv.create_oval(bx - rr, by - rr, bx + rr, by + rr, outline="", fill=self._ed_color(HOVER))
                     cv.create_image(bx, by, image=self._ed_icon_photo("close", int(10 * sf), muted))
             if not E.track(self.ed, k):
-                tip = ("Empty track. Click + to add music or a sound" if not is_v else
+                tip = ("Click + to add a title or any text on the picture" if k == "t" else
+                       "Empty track. Click + to add music or a sound" if not is_v else
                        "Empty video track. Click + to add a video, or drag a clip here. Higher tracks play on top")
                 cv.create_text(g["x0"] + 10 * sf, mid, anchor="w", fill=faint, font=font, text=tip)
             if off and k != "v":
@@ -3408,6 +3487,12 @@ class App(ctk.CTk, *_DND_BASE):
             if k[0] == "a":
                 cv.create_text(xa + 6 * sf, y0 + 2 * sf, anchor="nw", text=shorten(c.get("name", ""), 40),
                                fill=self._ed_color(ACCENT_TEXT), font=font)
+            elif k == "t":
+                room = int((cw - 10 * sf) / (6.2 * sf))
+                if room >= 2:
+                    first = (c.get("text") or "").strip().split("\n")[0] or "(empty)"
+                    cv.create_text(xa + 6 * sf, (y0 + y1) / 2, anchor="w", fill=self._ed_color(GREEN), font=fsemi,
+                                   text=first if len(first) <= room else first[:max(room - 1, 1)] + "…")
             elif c.get("muted") and cw > 26 * sf:
                 cv.create_oval(xa + 4 * sf, y0 + 4 * sf, xa + 22 * sf, y0 + 22 * sf, fill="#0E1116", outline="")
                 cv.create_image(xa + 13 * sf, y0 + 13 * sf,
@@ -3520,7 +3605,9 @@ class App(ctk.CTk, *_DND_BASE):
         for name, (bx, by) in self._ed_header_buttons(row, g).items():
             if abs(x - bx) <= 12 * g["sf"] and abs(y - by) <= 12 * g["sf"]:
                 if name == "add":
-                    if row[0] == "v":
+                    if row == "t":
+                        self.ed_add_text()
+                    elif row[0] == "v":
                         self.ed_add_video(row)
                     else:
                         self.ed_add_audio(row)
@@ -3597,6 +3684,18 @@ class App(ctk.CTk, *_DND_BASE):
             if best and abs(best[0]) * pps <= 9 * self._ed_geo()["sf"]:
                 dT += best[0]
                 self.ed_snap = best[1]
+        if row == "t":  # text has no source to run out of: it can grow either way
+            if side == "left":
+                dT = min(max(dT, before - c0["at"], -c0["at"]), c0["b"] - c0["a"] - E.MIN_CLIP)
+                c["at"], c["b"] = round(c0["at"] + dT, 3), round(c0["b"] - dT, 3)
+                self.ed_t = c["at"]
+            else:
+                c["b"] = round(max(min(c0["b"] + dT, c0["a"] + after - c0["at"]), c0["a"] + E.MIN_CLIP), 3)
+                self.ed_t = E.clip_end(self.ed, c, row) - 0.02
+            self._ed_update_info()
+            self._ed_draw_timeline()
+            self._ed_draw_preview()
+            return
         if side == "left":
             dT = min(max(dT, before - c0["at"], -c0["a"] / sp), (c0["b"] - c0["a"] - E.MIN_CLIP) / sp)
             c["a"], c["at"] = round(c0["a"] + dT * sp, 3), round(c0["at"] + dT, 3)
@@ -3615,7 +3714,7 @@ class App(ctk.CTk, *_DND_BASE):
         """Times a dragged clip or edge clicks to: the start, the playhead and every other clip's ends."""
         E = editor_engine
         pts = {0.0, round(getattr(self, "ed_snap_ph", self.ed_t), 3)}
-        for k in E.track_keys(self.ed):
+        for k in E.track_keys(self.ed) + ["t"]:
             for j, c in enumerate(E.track(self.ed, k)):
                 if (k, j) != (row, i):
                     pts.add(c["at"])
@@ -3690,6 +3789,18 @@ class App(ctk.CTk, *_DND_BASE):
         c = E.track(self.ed, row)[i]
         inside = c["at"] < self.ed_t < E.clip_end(self.ed, c, row)
         items = []
+        if row == "t":
+            self._ed_sync_text()
+            items = [{"label": "Edit text", "icon": "text", "command": self.ed_focus_text},
+                     {"label": "Duplicate", "icon": "copy", "hint": "Right after it",
+                      "command": lambda: self.ed_duplicate_text(i)},
+                     {"label": "Split at playhead", "icon": "split", "hint": "S" if inside else "Move playhead here",
+                      "enabled": inside, "command": self.ed_split},
+                     None,
+                     {"label": "Delete text", "icon": "trash", "hint": "Del", "danger": True,
+                      "command": self.ed_delete_clip}]
+            self.popup.show(e.x_root, e.y_root, items)
+            return
         if row[0] == "v":
             has = c.get("has_audio", self.ed_info["has_audio"])
             if c.get("muted"):
@@ -3848,6 +3959,169 @@ class App(ctk.CTk, *_DND_BASE):
         self._ed_sync_controls()
         self._ed_timeline_resized()
         self.show_toast("Subtitles removed. Ctrl+Z brings them back.")
+
+    # ---- text on the picture
+    def _ed_text_sel(self):
+        """(index, item) of the selected text, or (None, None)."""
+        sel = self.ed_sel
+        if self.ed and sel and sel[0] == "t" and sel[1] < len(editor_engine.track(self.ed, "t")):
+            return sel[1], self.ed["texts"][sel[1]]
+        return None, None
+
+    def _ed_sync_text(self):
+        if not self.ed:
+            return
+        i, item = self._ed_text_sel()
+        on = self.ed_info["has_video"]
+        self.ed_text_add.configure(state="normal" if on else "disabled")
+        state = "normal" if item else "disabled"
+        for w in (self.ed_text_size, self.ed_text_style, self.ed_text_pos, self.ed_text_fade_cb):
+            w.configure(state=state)
+        n = len(self.ed.get("texts") or [])
+        if not on:
+            self.ed_text_status.configure(text="Songs have no picture for text.")
+        elif item:
+            self.ed_text_status.configure(text=f"Text {i + 1} of {n}")
+        else:
+            self.ed_text_status.configure(text=f"{n} on the timeline" if n else "")
+        box = self.ed_text_box
+        box.configure(state="normal")
+        if item:
+            if self.focus_get() is not box._textbox and box.get("1.0", "end-1c") != item["text"]:
+                box.delete("1.0", "end")
+                box.insert("1.0", item["text"])
+        else:
+            box.delete("1.0", "end")
+            box.configure(state="disabled")
+        self.ed_text_size.set(item["size"] if item else "")
+        self.ed_text_style.set(item["style"] if item else "")
+        y = item["y"] if item else None
+        self.ed_text_pos.set("" if y is None else "Top" if y <= 0.2 else "Bottom" if y >= 0.8 else
+                             "Middle" if abs(y - 0.5) < 0.05 else "")
+        self.ed_text_fade.set(item.get("fade", True) if item else True)
+        for col, b in self.ed_text_swatches.items():
+            chosen = bool(item) and item["color"].upper() == col.upper()
+            b.configure(border_color=ACCENT if chosen else BORDER_STRONG, border_width=3 if chosen else 2,
+                        state=state)
+        self.ed_text_hint.configure(
+            text="Type above, then drag the text on the picture to place it. Drag its ends on the timeline "
+                 "to choose how long it shows." if item else
+            "Click text on the timeline to change it." if n else "")
+
+    def ed_add_text(self):
+        if not self.ed or not self.ed_info["has_video"]:
+            return
+        E = editor_engine
+        self._ed_push(None)
+        at = self.ed_t if self.ed_t < max(E.timeline_end(self.ed) - 0.5, 0.0) else 0.0
+        texts = E.track(self.ed, "t")
+        texts.append(E.new_text(at))
+        i = E.place(self.ed, len(texts) - 1, "t")
+        self.ed_sel = ("t", i)
+        self.ed_t = texts[i]["at"] + 0.01
+        self._ed_seek(self.ed_t)
+        self._ed_timeline_resized()
+        self._ed_changed()
+        self._ed_sync_text()
+        self.ed_focus_text(select=True)
+
+    def ed_focus_text(self, select=False):
+        box = self.ed_text_box
+        try:
+            self.ed_tools._parent_canvas.yview_moveto(0)
+        except (AttributeError, tk.TclError):
+            pass
+        box.focus_set()
+        if select:
+            box.tag_add("sel", "1.0", "end-1c")
+        box.mark_set("insert", "end-1c")
+
+    def ed_duplicate_text(self, i):
+        E = editor_engine
+        self._ed_push(None)
+        src = self.ed["texts"][i]
+        new = dict(src, at=round(E.clip_end(self.ed, src, "t"), 3))
+        self.ed["texts"].append(new)
+        self.ed_sel = ("t", E.place(self.ed, len(self.ed["texts"]) - 1, "t"))
+        self._ed_changed()
+        self._ed_sync_text()
+
+    def _ed_text_typed(self):
+        i, item = self._ed_text_sel()
+        if item is None:
+            return
+        text = self.ed_text_box.get("1.0", "end-1c")
+        if text != item["text"]:
+            self._ed_push(f"text-{i}")
+            self.ed["texts"][i]["text"] = text
+            self._ed_changed()
+            self._ed_sync_text()
+
+    def _ed_text_set(self, key, value):
+        i, item = self._ed_text_sel()
+        if item is None or self.ed_syncing:
+            return
+        self._ed_push(None)
+        self.ed["texts"][i][key] = value
+        self._ed_changed()
+        self._ed_sync_text()
+
+    def _ed_text_place(self, where):
+        i, item = self._ed_text_sel()
+        if item is None:
+            return
+        self._ed_push(None)
+        item["x"], item["y"] = 0.5, {"Top": 0.12, "Middle": 0.5, "Bottom": 0.88}[where]
+        self._ed_changed()
+        self._ed_sync_text()
+
+    def _ed_draw_texts(self, cv, x0, y0, w, h):
+        """Text items showing at the playhead, drawn the way the export shows them."""
+        if not self.ed or self.ed["format"] == "MP3":
+            return
+        self.ed_text_area = (x0, y0, w, h)
+        E, T = editor_engine, self.ed_t
+        sel_i, _ = self._ed_text_sel()
+        for i, c in enumerate(self.ed.get("texts") or []):
+            if not (c["at"] <= T < E.clip_end(self.ed, c, "t")) or not c["text"].strip():
+                continue
+            px = E.text_px(c, h)
+            font = ("Segoe UI", -px, "bold")
+            x, y = x0 + w * c["x"], y0 + h * c["y"]
+            tag = ("txt", f"txt:{i}")
+            item = cv.create_text(x, y, text=c["text"], font=font, fill=c["color"], justify="center", tags=tag)
+            bx = cv.bbox(item)
+            # keep it inside the picture, like the export does
+            dx = max(x0 - bx[0], 0) + min(x0 + w - bx[2], 0)
+            dy = max(y0 - bx[1], 0) + min(y0 + h - bx[3], 0)
+            if dx or dy:
+                cv.move(item, dx, dy)
+                x, y = x + dx, y + dy
+                bx = cv.bbox(item)
+            style = c.get("style", "Outline")
+            if style == "Box":
+                pad = max(2, round(px * 0.3))
+                r = cv.create_rectangle(bx[0] - pad, bx[1] - pad // 2, bx[2] + pad, bx[3] + pad // 2, fill="#000000",
+                                        outline="", stipple="gray75", tags=tag)
+                cv.tag_lower(r, item)
+            elif style in ("Outline", "Shadow"):
+                o = max(1, round(px / 14)) if style == "Outline" else max(1, round(px / 16))
+                offs = ([(-o, -o), (0, -o), (o, -o), (-o, 0), (o, 0), (-o, o), (0, o), (o, o)] if style == "Outline"
+                        else [(o, o)])
+                for ox, oy in offs:
+                    back = cv.create_text(x + ox, y + oy, text=c["text"], font=font, fill="#000000",
+                                          justify="center", tags=tag)
+                    cv.tag_lower(back, item)
+            if i == sel_i and not self.ed_playing:
+                cv.create_rectangle(bx[0] - 6, bx[1] - 4, bx[2] + 6, bx[3] + 4, outline=self._ed_color(ACCENT),
+                                    width=2, dash=(5, 3), tags=tag)
+
+    def _ed_text_hit(self, e):
+        for it in reversed(self.ed_canvas.find_overlapping(e.x - 2, e.y - 2, e.x + 2, e.y + 2)):
+            for t in self.ed_canvas.gettags(it):
+                if t.startswith("txt:"):
+                    return int(t[4:])
+        return None
 
     # ---- clip actions
     def ed_split(self):
@@ -4184,6 +4458,7 @@ class App(ctk.CTk, *_DND_BASE):
                 var.set(e[key])
             self.ed_sep_btn.configure(state="normal" if info["has_video"] and info["has_audio"] else "disabled")
             self._ed_sync_subs()
+            self._ed_sync_text()
             self.ed_format.set(e["format"])
             self.ed_quality.configure(values=editor_engine.QUALITY[e["format"]])
             self.ed_quality_var.set(e["quality"])
@@ -4216,6 +4491,10 @@ class App(ctk.CTk, *_DND_BASE):
         if self.ed_in_gap and L:
             parts.append("gap: black")
         self.ed_keep.configure(text="   ·   ".join(parts))
+        key = (self.ed_sel, len(e.get("texts") or []), id(e))
+        if key != getattr(self, "ed_text_key", None):  # the selection changed: show it in the Text card
+            self.ed_text_key = key
+            self._ed_sync_text()
         sel = self.ed_sel
         if sel and sel[1] < len(E.track(e, sel[0])):
             c = E.track(e, sel[0])[sel[1]]
@@ -4383,7 +4662,9 @@ class App(ctk.CTk, *_DND_BASE):
         self.ed_photo = ImageTk.PhotoImage(img)
         cv.delete("all")
         cv.create_image(cw // 2, ch // 2, image=self.ed_photo)
-        self._ed_draw_cue(cv, (cw - img.width) // 2, (ch - img.height) // 2, img.width, img.height)
+        area = ((cw - img.width) // 2, (ch - img.height) // 2, img.width, img.height)
+        self._ed_draw_cue(cv, *area)
+        self._ed_draw_texts(cv, *area)
 
     def _ed_kill_procs(self):
         for p in self.ed_procs:

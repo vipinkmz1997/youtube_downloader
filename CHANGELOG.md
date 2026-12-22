@@ -15,6 +15,10 @@
   after it). Drag a selected clip's edges to trim it
 - **Add audio** (the + on the audio track): music or any sound file, with its waveform. Move, trim, split and
   delete it like a video clip, with its own volume
+- **Text and titles:** Add text (or press T) puts text on the picture at the playhead, on its own Text lane at the
+  top of the timeline. Type it in the Text card, pick a size, style (Outline, Box, Shadow, Plain), colour and
+  position, or drag it on the preview. Move, trim, split, duplicate or delete it on the timeline like a clip; it
+  fades in and out unless you turn that off. Hindi and other Indian scripts work too
 - **Save and reopen projects:** Save project (Ctrl+S) writes your edit to a small `.ytedit` file next to the video;
   open it later (Open, Ctrl+O, or drag it in) to carry on exactly where you left off. The app asks before closing
   or opening another file when the edit has unsaved changes
