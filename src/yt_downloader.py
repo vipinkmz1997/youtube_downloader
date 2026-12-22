@@ -57,7 +57,36 @@ except ImportError:
 SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
 HISTORY_FILE = os.path.join(DATA_DIR, "history.json")
 QUEUE_FILE = os.path.join(DATA_DIR, "unfinished.json")
-HAS_FFMPEG = shutil.which("ffmpeg") is not None
+
+
+def _locate_ffmpeg():
+    """Find ffmpeg even when this process started before it was installed (a new PATH only reaches
+    programs started afterwards): look in the saved PATH and in winget's folders, and add its folder
+    to our PATH so yt-dlp can use it."""
+    if shutil.which("ffmpeg"):
+        return True
+    dirs = []
+    if sys.platform == "win32":
+        import glob
+        import winreg
+        for root, key in ((winreg.HKEY_CURRENT_USER, "Environment"),
+                          (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment")):
+            try:
+                with winreg.OpenKey(root, key) as k:
+                    dirs += os.path.expandvars(winreg.QueryValueEx(k, "Path")[0]).split(os.pathsep)
+            except OSError:
+                pass
+        winget = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "WinGet")
+        dirs.append(os.path.join(winget, "Links"))
+        dirs += glob.glob(os.path.join(winget, "Packages", "Gyan.FFmpeg*", "*", "bin"))
+    for d in dirs:
+        if d and os.path.isfile(os.path.join(d, "ffmpeg.exe")):
+            os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
+            return True
+    return False
+
+
+HAS_FFMPEG = _locate_ffmpeg()
 
 
 def _migrate_old_data():

@@ -3,10 +3,13 @@
 #
 # The shortcuts start the app with Windows' signed pythonw.exe (no console window) rather than
 # a home-made .exe, so Smart App Control lets it run.
-param([Parameter(Mandatory = $true)][string]$InstallDir)
+param(
+    [Parameter(Mandatory = $true)][string]$InstallDir,
+    [string]$Python = 'python'  # full path to python.exe (Install.bat passes the one it found)
+)
 $ErrorActionPreference = 'Stop'
 
-$pythonw = (& python -c "import os, sys; print(os.path.join(os.path.dirname(sys.executable), 'pythonw.exe'))").Trim()
+$pythonw = Join-Path (Split-Path (& $Python -c "import sys; print(sys.executable)").Trim()) 'pythonw.exe'
 if (-not (Test-Path $pythonw)) { throw "pythonw.exe not found next to python.exe" }
 $script = Join-Path $InstallDir 'src\yt_downloader.py'
 $icon = Join-Path $InstallDir 'assets\icon.ico'
@@ -25,7 +28,7 @@ foreach ($folder in $folders) {
 
 # Give the shortcuts the app's ID so the taskbar uses the sharp .ico and pinning works.
 $links = $folders | ForEach-Object { Join-Path $_ 'YT Downloader.lnk' }
-& python (Join-Path $PSScriptRoot 'set_app_id.py') @links
+& $Python (Join-Path $PSScriptRoot 'set_app_id.py') @links
 if ($LASTEXITCODE -ne 0) { throw 'Could not set the app ID on the shortcuts' }
 
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\YTDownloader'

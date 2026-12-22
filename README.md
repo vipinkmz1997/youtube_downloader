@@ -65,14 +65,18 @@ and many news, sports and education sites. Full list:
 
 ## Requirements
 
-- **Windows 10 or 11**
-- **Python 3.10 or newer**: <https://www.python.org/downloads/>. When installing, tick **"Add python.exe to PATH"**.
-- **ffmpeg** (strongly recommended). It joins the separate video and sound tracks for HD quality, converts audio, and embeds cover art and subtitles. Without it, quality is limited (often 720p at most) and audio conversion is turned off.
-  Install it with:
-  ```powershell
-  winget install Gyan.FFmpeg
-  ```
-  Then close and reopen your terminal (or restart the app) so it can be found.
+- **Windows 10 or 11.** That's all you need to start: setup installs everything else.
+
+What setup installs, if it's missing:
+| Needed | How |
+|---|---|
+| **Python 3.10+** | Installs Python 3.12 for your account with **winget**, Windows' built-in app installer. It asks first |
+| **ffmpeg** (recommended) | Installs it with winget. It asks first. Without ffmpeg, videos are limited to about 720p and MP3 conversion is turned off |
+| Python packages (yt-dlp, CustomTkinter, Pillow) | Installs them automatically |
+
+winget is built into Windows 11 and up-to-date Windows 10. On a PC without it, install
+[Python](https://www.python.org/downloads/) (tick **"Add python.exe to PATH"**) and, optionally,
+[ffmpeg](https://www.gyan.dev/ffmpeg/builds/) yourself, then run setup.
 
 ## Installation
 
@@ -81,8 +85,11 @@ and many news, sports and education sites. Full list:
    git clone https://github.com/vipinkmz1997/youtube_downloader.git
    ```
 2. Double-click **`Install.bat`**.
+   - If Windows shows **"Windows protected your PC"**, click **More info → Run anyway**. Windows
+     shows this the first time you run any file from the internet that isn't digitally signed.
+   - If Python or ffmpeg is missing, setup asks whether to install it. Answer **Y**.
 
-That's it. Setup installs the Python packages the app needs and copies the app to
+Setup then installs the Python packages and copies the app to
 `%LOCALAPPDATA%\Programs\YT Downloader`. It also adds:
 - a **YT Downloader** shortcut, with the app's icon, on your Desktop and in the Start menu;
 - an entry in **Settings → Apps → Installed apps**, where you can uninstall it.
@@ -91,8 +98,11 @@ It's installed for your Windows account only, so it needs no administrator right
 you can delete the downloaded folder if you like. To install a newer version, download it again and
 run `Install.bat` again. Your settings and history are kept.
 
+`Install.bat /y` answers Yes to every question, for unattended setup.
+
 **Uninstall:** go to Settings → Apps → Installed apps → YT Downloader → **Uninstall**. Your
 downloaded videos are never deleted, and it asks before removing your settings and history.
+Python and ffmpeg stay installed; remove them separately in Settings → Apps if you want to.
 
 ### Why a shortcut and not an .exe?
 
@@ -150,7 +160,8 @@ Limits:
 | Downloads suddenly fail ("Sign in to confirm…", "HTTP Error 403", "unable to extract") | YouTube changed something. Click **Settings → Update yt-dlp**, or run `python -m pip install -U yt-dlp`, then restart the app |
 | "ffmpeg missing" in the sidebar, quality stuck at 720p, no MP3 | Install ffmpeg (see Requirements) and restart the app |
 | Age-restricted or members-only video won't download | Settings → **Use cookies from** your browser (sign in to YouTube there first, then close that browser) |
-| `Install.bat` says Python was not found | Install Python from python.org and tick **"Add python.exe to PATH"**, then run `Install.bat` again |
+| Setup can't install Python ("winget isn't available") | Install Python from python.org and tick **"Add python.exe to PATH"**, then run `Install.bat` again |
+| Setup says Python could not be installed | The details are in `%TEMP%\ytd-python.log`. Check your internet connection and run setup again |
 | The shortcut does nothing | Run `python "%LOCALAPPDATA%\Programs\YT Downloader\src\yt_downloader.py"` in a terminal to see the error |
 | "Missing packages" message | Run `python -m pip install -U -r requirements.txt` |
 
@@ -161,6 +172,8 @@ Limits:
 | `Install.bat` | One-click setup: packages, app files, shortcuts and the Settings → Apps entry |
 | `src/yt_downloader.py` | The whole app (interface, queue, downloads) |
 | `assets/` | The app icon (`icon.ico` for Windows, `icon.png`) |
+| `scripts/python_check.py` | Lets setup tell a working Python apart from the Microsoft Store placeholder |
+| `scripts/set_app_id.py` | Gives the shortcuts the app's ID, for a sharp taskbar icon and taskbar pinning |
 | `scripts/register.ps1` | Creates the shortcuts and the Settings → Apps entry (used by `Install.bat`) |
 | `scripts/uninstall.bat` | Copied into the install folder as `Uninstall.bat` |
 | `scripts/run_from_source.bat` | Runs the app from `src/` without installing (for development) |
