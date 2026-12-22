@@ -39,6 +39,14 @@ except ImportError as exc:  # friendly message when launched by double-click
                          "python -m pip install -U -r requirements.txt")
     sys.exit(1)
 
+# The default "font_shapes" corners leave a jagged notch on the right edge of buttons at
+# fractional display scaling (125%, 150%). Circle-based corners draw cleanly at every scale.
+try:
+    from customtkinter.windows.widgets.core_rendering import DrawEngine
+    DrawEngine.preferred_drawing_method = "circle_shapes"
+except ImportError:
+    pass
+
 # ----------------------------------------------------------------- constants
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(APP_DIR, "data")
@@ -735,12 +743,81 @@ class App(ctk.CTk):
         self.toast = ctk.CTkLabel(self, text="", corner_radius=12, fg_color=TOAST_BG, text_color=TOAST_FG,
                                   font=self.F["body_semi"], height=44)
 
+        self._build_context_menu()
         self.bind("<Control-Return>", lambda e: self.add_current())
         self.bind("<Control-l>", lambda e: (self.url_entry.focus_set(), self.url_entry.select_range(0, "end")))
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self.show_page("download")
         self.restore_unfinished()
         self.after(100, self.poll)
+
+    # ------------------------------------------------------ right-click menu
+    def _build_context_menu(self):
+        """Cut / Copy / Paste / Select all on every text field and text box."""
+        self.ctx_menu = tk.Menu(self, tearoff=0, font=(self.fonts["text"], 10), relief="flat", bd=1,
+                                activeborderwidth=0)
+        self.ctx_target = None
+        for label, action in (("Cut", "<<Cut>>"), ("Copy", "<<Copy>>"), ("Paste", "<<Paste>>")):
+            self.ctx_menu.add_command(label=label, command=lambda a=action: self._ctx_do(a))
+        self.ctx_menu.add_separator()
+        self.ctx_menu.add_command(label="Select all", command=lambda: self._ctx_do("select_all"))
+        self.bind_class("Entry", "<Button-3>", self._ctx_show, add="+")
+        self.bind_class("Text", "<Button-3>", self._ctx_show, add="+")
+
+    def _ctx_show(self, event):
+        w = event.widget
+        self.ctx_target = w
+        editable = str(w.cget("state")) == "normal"
+        try:
+            has_sel = bool(w.selection_get()) if isinstance(w, tk.Entry) else bool(w.tag_ranges("sel"))
+        except tk.TclError:
+            has_sel = False
+        try:
+            has_clip = bool(self.clipboard_get())
+        except tk.TclError:
+            has_clip = False
+        dark = ctk.get_appearance_mode() == "Dark"
+        self.ctx_menu.configure(bg="#1A1D24" if dark else "#FFFFFF", fg="#ECEEF2" if dark else "#0E1116",
+                                activebackground="#2A2D7A" if dark else "#E9E8FD",
+                                activeforeground="#FFFFFF" if dark else "#0E1116",
+                                disabledforeground="#5A606C" if dark else "#A0A6B1")
+        self.ctx_menu.entryconfigure("Cut", state="normal" if editable and has_sel else "disabled")
+        self.ctx_menu.entryconfigure("Copy", state="normal" if has_sel else "disabled")
+        self.ctx_menu.entryconfigure("Paste", state="normal" if editable and has_clip else "disabled")
+        try:
+            self.ctx_menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            self.ctx_menu.grab_release()
+        return "break"
+
+    def _ctx_do(self, action):
+        w = self.ctx_target
+        if w is None or not w.winfo_exists():
+            return
+        w.focus_set()  # also clears an entry's placeholder text before pasting
+        if action == "select_all":
+            if isinstance(w, tk.Entry):
+                w.select_range(0, "end")
+                w.icursor("end")
+            else:
+                w.tag_add("sel", "1.0", "end-1c")
+            return
+        if isinstance(w, tk.Entry):
+            owner = w.master  # the CTkEntry: its grey placeholder is real text in the box
+            if getattr(owner, "_placeholder_text_active", False):
+                owner._deactivate_placeholder()
+            if action == "<<Paste>>":
+                try:
+                    text = self.clipboard_get()
+                except tk.TclError:
+                    return
+                try:  # replace the selection, like a normal text box
+                    w.delete("sel.first", "sel.last")
+                except tk.TclError:
+                    pass
+                w.insert("insert", text.strip())
+                return
+        w.event_generate(action)
 
     # ------------------------------------------------------------- variables
     def _init_vars(self):
@@ -809,6 +886,23 @@ class App(ctk.CTk):
                                             size=(size, size))
         return self._icons[key]
 
+    def _dot_img(self, color, size=8):
+        key = ("dot", str(color), size)
+        if key not in self._icons:
+            def draw(hexcol):
+                big = Image.new("RGBA", (size * 8, size * 8), (0, 0, 0, 0))
+                ImageDraw.Draw(big).ellipse((0, 0, size * 8 - 1, size * 8 - 1), fill=_hex_rgba(hexcol))
+                return big.resize((size * 2, size * 2), Image.LANCZOS)
+            self._icons[key] = ctk.CTkImage(light_image=draw(color[0]), dark_image=draw(color[1]),
+                                            size=(size, size))
+        return self._icons[key]
+
+    def dot(self, master, color):
+        """A small, smoothly anti-aliased status dot. Change its colour with .set_color()."""
+        lbl = ctk.CTkLabel(master, text="", width=8, height=8, image=self._dot_img(color))
+        lbl.set_color = lambda c: lbl.configure(image=self._dot_img(c))
+        return lbl
+
     def placeholder(self, w, h, icon_name, radius=10):
         key = ("ph", w, h, icon_name)
         if key not in self._icons:
@@ -862,6 +956,8 @@ class App(ctk.CTk):
 
         sw = ctk.CTkSwitch(master, text="", variable=var, width=50, switch_width=44, switch_height=24,
                            border_width=3, command=toggled)
+        sw._draw_engine.preferred_drawing_method = "font_shapes"  # keeps the knob's coloured rim
+        sw._draw()
         sync()
         var.trace_add("write", lambda *a: sw.winfo_exists() and sync())
         return sw
@@ -946,7 +1042,7 @@ class App(ctk.CTk):
                                         ("ffmpeg ready" if HAS_FFMPEG else "ffmpeg missing", HAS_FFMPEG))):
             row = ctk.CTkFrame(status, fg_color="transparent")
             row.pack(fill="x", padx=14, pady=(12 if i == 0 else 2, 12 if i == 1 else 2))
-            ctk.CTkFrame(row, width=8, height=8, corner_radius=4, fg_color=GREEN if ok else RED).pack(side="left")
+            self.dot(row, GREEN if ok else RED).pack(side="left")
             ctk.CTkLabel(row, text=text, font=self.F["small"], text_color=TEXT2, height=18).pack(side="left",
                                                                                                padx=9)
 
@@ -984,11 +1080,11 @@ class App(ctk.CTk):
         self.ghost(btns, "Paste", self.paste_url, "paste", height=48).pack(side="left")
         self.ghost(btns, "Batch", self.open_batch, "batch", height=48,
                    tip="Add many links at once").pack(side="left", padx=8)
-        self.fetch_btn = self.primary(btns, "Fetch", self.fetch, "search", height=48, width=110)
+        self.fetch_btn = self.primary(btns, "Fetch", self.fetch, "search", height=48, width=128)
         self.fetch_btn.pack(side="left")
         st = ctk.CTkFrame(bar, fg_color="transparent")
         st.grid(row=1, column=0, columnspan=2, sticky="we", padx=22, pady=(0, 16))
-        self.status_dot = ctk.CTkFrame(st, width=8, height=8, corner_radius=4, fg_color=FAINT)
+        self.status_dot = self.dot(st, FAINT)
         self.status_dot.pack(side="left")
         self.fetch_status = ctk.CTkLabel(st, text="", font=self.F["small"], text_color=MUTED, height=18, anchor="w")
         self.fetch_status.pack(side="left", padx=9)
@@ -1013,7 +1109,7 @@ class App(ctk.CTk):
                                           text_color=MUTED, font=self.F["body"], anchor="w", justify="left",
                                           wraplength=300)
         self.channel_label.grid(row=1, column=1, sticky="we", padx=(0, 18))
-        self.chips = ctk.CTkFrame(prev, fg_color="transparent")
+        self.chips = ctk.CTkFrame(prev, fg_color="transparent", width=1, height=1)
         self.chips.grid(row=2, column=1, sticky="nw", padx=(0, 18), pady=(10, 0))
         self.load_pl_btn = self.soft(prev, "Load the whole playlist", lambda: self.fetch(self.info_url, playlist=True),
                                      "queue", height=32)
@@ -1021,6 +1117,9 @@ class App(ctk.CTk):
         # lower-left: tips / description / playlist
         self.tips_card = self.card(left)
         self.tips_card.grid_columnconfigure(1, weight=1)
+        tip_labels = []
+        self.tips_card.bind("<Configure>", lambda e: [l.configure(wraplength=max(200, int(
+            (e.width / self.tips_card._get_widget_scaling()) - 90))) for l in tip_labels], add="+")
         ctk.CTkLabel(self.tips_card, text="Getting started", font=self.F["title"]).grid(
             row=0, column=0, columnspan=2, sticky="w", padx=20, pady=(18, 10))
         for i, (ic, t) in enumerate((
@@ -1032,8 +1131,10 @@ class App(ctk.CTk):
                 ("globe", f"Works with about {SITE_COUNT:,} websites, not just YouTube."))):
             self.icon_tile(self.tips_card, ic, 30, radius=9).grid(row=i + 1, column=0, padx=(20, 12), pady=5,
                                                                   sticky="n")
-            ctk.CTkLabel(self.tips_card, text=t, font=self.F["body"], text_color=TEXT2, anchor="w", justify="left",
-                         wraplength=520).grid(row=i + 1, column=1, sticky="w", padx=(0, 20), pady=5)
+            lbl = ctk.CTkLabel(self.tips_card, text=t, font=self.F["body"], text_color=TEXT2, anchor="w",
+                               justify="left", wraplength=520)
+            lbl.grid(row=i + 1, column=1, sticky="w", padx=(0, 20), pady=5)
+            tip_labels.append(lbl)
         ctk.CTkFrame(self.tips_card, height=10, width=1, fg_color="transparent").grid(row=20, column=0)
 
         self.desc_card = self.card(left)
@@ -1175,7 +1276,7 @@ class App(ctk.CTk):
         self._update_kind()
 
     def set_status(self, text, kind="idle"):
-        self.status_dot.configure(fg_color={"idle": FAINT, "busy": ACCENT, "ok": GREEN, "error": RED}[kind])
+        self.status_dot.set_color({"idle": FAINT, "busy": ACCENT, "ok": GREEN, "error": RED}[kind])
         self.fetch_status.configure(text=text, text_color={"idle": MUTED, "busy": TEXT2, "ok": TEXT2,
                                                            "error": RED}[kind])
 
@@ -1538,7 +1639,7 @@ class App(ctk.CTk):
         fld.grid(row=0, column=0, sticky="we")
         res = ctk.CTkFrame(c, fg_color="transparent")
         res.grid(row=2, column=0, columnspan=2, sticky="we", padx=20, pady=(10, 18))
-        dot = ctk.CTkFrame(res, width=8, height=8, corner_radius=4, fg_color=FAINT)
+        dot = self.dot(res, FAINT)
         dot.pack(side="left")
         result = ctk.CTkLabel(res, text="The result appears here.", font=self.F["small"], text_color=MUTED,
                               anchor="w", justify="left", wraplength=560)
@@ -1557,7 +1658,7 @@ class App(ctk.CTk):
             else:
                 color, text = AMBER, ("No dedicated support for this site. The app will still try (it can often "
                                       "find a video on an ordinary web page), but it may not work.")
-            dot.configure(fg_color=color)
+            dot.set_color(color)
             result.configure(text=text, text_color=color)
 
         self.primary(row, "Check", check, height=40, width=90).grid(row=0, column=1, padx=(8, 0))
