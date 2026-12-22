@@ -144,7 +144,7 @@ def grab_frame(path, t, height=None, width=None):
 # ------------------------------------------------------------------ the edit
 def new_edit(info):
     return {
-        "start": 0.0, "end": info["duration"], "splits": [], "removed": [],
+        "clips": [[0.0, info["duration"]]],
         "aspect": "Original", "cx": 0.5, "cy": 0.5, "rotate": 0, "mirror": False,
         "speed": 1.0, "volume": 1.0, "mute": False, "fade_in": False, "fade_out": False,
         "brightness": 0, "contrast": 0, "saturation": 0,
@@ -153,61 +153,55 @@ def new_edit(info):
     }
 
 
-def boundaries(edit, duration):
-    return [0.0] + sorted(edit["splits"]) + [duration]
+# A clip is [start, end] in seconds of the original file. The export plays the clips in order.
+MIN_CLIP = 0.1
 
 
-def section_at(edit, duration, t):
-    """The (start, end) of the section between split points that contains time t."""
-    b = boundaries(edit, duration)
-    for a, c in zip(b, b[1:]):
-        if a <= t < c:
-            return (a, c)
-    return (b[-2], b[-1])
+def sequence_length(edit):
+    return sum(b - a for a, b in edit["clips"])
 
 
-def add_split(edit, duration, t):
-    if t <= 0.05 or t >= duration - 0.05 or any(abs(s - t) < 0.05 for s in edit["splits"]):
-        return False
-    edit["splits"].append(round(t, 3))
-    edit["splits"].sort()
-    # a removed section that was split stays removed in both halves
-    new = []
-    for a, c in edit["removed"]:
-        if a < t < c:
-            new += [(a, round(t, 3)), (round(t, 3), c)]
-        else:
-            new.append((a, c))
-    edit["removed"] = new
-    return True
+def clip_at(edit, T):
+    """(index, start of that clip on the timeline) for timeline time T."""
+    pos = 0.0
+    clips = edit["clips"]
+    for i, (a, b) in enumerate(clips):
+        if T < pos + (b - a) or i == len(clips) - 1:
+            return i, pos
+        pos += b - a
+    return -1, 0.0
 
 
-def toggle_section(edit, duration, t):
-    """Remove the section at time t, or bring it back. Returns True if it is now removed."""
-    sec = section_at(edit, duration, t)
-    hit = [r for r in edit["removed"] if abs(r[0] - sec[0]) < 1e-3 and abs(r[1] - sec[1]) < 1e-3]
-    if hit:
-        edit["removed"] = [r for r in edit["removed"] if r not in hit]
-        return False
-    edit["removed"].append(sec)
-    return True
+def source_time(edit, T):
+    """The time in the original file shown at timeline time T."""
+    i, pos = clip_at(edit, T)
+    if i < 0:
+        return 0.0
+    a, b = edit["clips"][i]
+    return min(max(a + (T - pos), a), b)
+
+
+def split_at(edit, T):
+    """Split the clip under timeline time T in two. Returns the index of the right half, or None."""
+    i, pos = clip_at(edit, T)
+    if i < 0:
+        return None
+    a, b = edit["clips"][i]
+    t = round(a + (T - pos), 3)
+    if t - a < MIN_CLIP or b - t < MIN_CLIP:
+        return None
+    edit["clips"][i:i + 1] = [[a, t], [t, b]]
+    return i + 1
+
+
+def delete_clip(edit, i):
+    if 0 <= i < len(edit["clips"]):
+        del edit["clips"][i]
 
 
 def keep_ranges(edit):
-    """The parts of the video that end up in the export, in order."""
-    ranges = [(edit["start"], edit["end"])]
-    for a, b in sorted(edit["removed"]):
-        nxt = []
-        for s, e in ranges:
-            if b <= s or a >= e:
-                nxt.append((s, e))
-                continue
-            if a > s:
-                nxt.append((s, a))
-            if b < e:
-                nxt.append((b, e))
-        ranges = nxt
-    return [(s, e) for s, e in ranges if e - s >= 0.05]
+    """The parts of the original that end up in the export, in timeline order."""
+    return [(a, b) for a, b in edit["clips"] if b - a >= 0.05]
 
 
 def output_duration(edit):
@@ -254,7 +248,7 @@ def is_fast(info, edit):
 def problem(info, edit):
     """A reason the export can't run, or None."""
     if not keep_ranges(edit):
-        return "Nothing is left to export. Bring back a section or widen the trim."
+        return "The timeline is empty. Press Undo (Ctrl+Z) to bring clips back."
     if edit["format"] == "MP3" and (not info["has_audio"] or edit["mute"]):
         return "MP3 needs sound. Turn off Mute, or choose a video format."
     if edit["format"] != "MP3" and not info["has_video"]:
@@ -369,7 +363,7 @@ def build_command(info, edit, out):
     ranges = keep_ranges(edit)
     out_dur = output_duration(edit)
     head = [ff, "-hide_banner", "-loglevel", "error", "-y", "-nostats", "-progress", "pipe:1"]
-    S, E = ranges[0][0], ranges[-1][1]
+    S, E = min(a for a, _ in ranges), max(b for _, b in ranges)
     seek = ["-ss", f"{S:.3f}", "-to", f"{E:.3f}", "-i", info["path"]]
 
     if is_fast(info, edit):
@@ -442,13 +436,12 @@ def build_command(info, edit, out):
     return cmd + [out], out_dur
 
 
-def preview_command(info, edit, t):
-    """ffplay command that plays the edit from time t to the end of the trim, or None."""
+def preview_command(info, edit, t, end):
+    """ffplay command that plays the original from time t to end with the edits applied, or None."""
     fp = tool("ffplay")
     if not fp:
         return None
-    end = edit["end"]
-    t = min(max(t, edit["start"]), end - 0.1)
+    t = min(t, end - 0.1)
     cmd = [fp, "-hide_banner", "-loglevel", "error", "-autoexit", "-window_title", "Preview (Esc to close)",
            "-ss", f"{t:.3f}", "-t", f"{end - t:.3f}"]
     if info["has_video"]:

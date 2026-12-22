@@ -5,14 +5,16 @@
 **New: Editor**
 - A new Editor page: open any video or song on your PC, or click **Edit** on a download in History or the Queue
 - Preview with a filmstrip timeline, frame-by-frame stepping and a playhead
-- Trim with drag handles, and split to remove sections from the middle
+- A timeline of clips: **Split** (or S) cuts the clip at the playhead in two. Click a clip to select it, press
+  **Delete** or **Backspace** to remove it, and the clips after it close the gap. Drag a selected clip's edges
+  to trim it
 - Crop to 16:9, 9:16, 1:1 or 4:5 (drag the box to choose what's kept), rotate and flip
 - Speed from 0.25× to 2× (sound keeps its pitch), volume up to 200%, mute, fade in and fade out
 - Brightness, contrast and colour
 - **Play** previews your edits from the playhead
 - Export as MP4, WEBM, GIF or MP3 with an estimated size. Exports run in the Queue with progress and Cancel
 - Trim-only exports that start on a keyframe save in seconds at full quality
-- Undo (Ctrl+Z). The original file is never changed: edits are saved as a new file next to it
+- Undo (Ctrl+Z) for every change. The original file is never changed: edits are saved as a new file next to it
 
 ## 1.0.0 (2026-12-22)
 

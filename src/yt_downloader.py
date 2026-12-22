@@ -408,6 +408,12 @@ def _draw_icon(name, rgba, px):
         line([(50, 6), (50, 94)], 6)
         d.polygon(P((40, 20), (40, 80), (6, 80)), fill=255)
         d.polygon(P((60, 20), (60, 80), (94, 80)), outline=255, width=int(7 * k))
+    elif name == "trash":
+        line([(12, 22), (88, 22)], 9)
+        line([(38, 20), (40, 8), (60, 8), (62, 20)], 8)
+        d.polygon(P((20, 30), (80, 30), (74, 92), (26, 92)), outline=255, width=int(8 * k))
+        line([(42, 44), (42, 78)], 7)
+        line([(58, 44), (58, 78)], 7)
     elif name == "chev_left":
         line([(64, 14), (30, 50), (64, 86)], 12)
     elif name == "chev_right":
@@ -2121,6 +2127,9 @@ class App(ctk.CTk):
         self.ed_tile_n = 0
         self.ed_token = 0
         self.ed_drag = None
+        self.ed_sel = None
+        self.ed_gap = 0.0
+        self.ed_strip_photos = []
         self.ed_player = None
         self.ed_reserved = set()
         self.ed_photo = None
@@ -2177,9 +2186,10 @@ class App(ctk.CTk):
         self.ed_time = ctk.CTkLabel(bar, text="0:00.0 / 0:00.0", font=self.F["body_semi"], text_color=TEXT2)
         self.ed_time.grid(row=0, column=3, padx=(14, 0))
         self.ghost(bar, "Split", self.ed_split, "split", height=34,
-                   tip="Split at the playhead. Then you can remove the part between two splits"
+                   tip="Cut the clip at the playhead into two clips  (S)"
                    ).grid(row=0, column=5, padx=(0, 6))
-        self.ed_remove_btn = self.ghost(bar, "Remove section", self.ed_toggle_section, "close", height=34)
+        self.ed_remove_btn = self.ghost(bar, "Delete clip", self.ed_delete_clip, "trash", height=34,
+                                        tip="Delete the selected clip  (Delete or Backspace)")
         self.ed_remove_btn.grid(row=0, column=6, padx=(0, 6))
         self.ghost(bar, "", self.ed_undo_last, "undo", height=34, tip="Undo  (Ctrl+Z)").grid(row=0, column=7)
 
@@ -2194,7 +2204,7 @@ class App(ctk.CTk):
         info.grid_columnconfigure(1, weight=1)
         self.ed_keep = ctk.CTkLabel(info, text="", font=self.F["small"], text_color=MUTED, height=18)
         self.ed_keep.grid(row=0, column=0, sticky="w")
-        self.ed_cuts = ctk.CTkLabel(info, text="", font=self.F["small"], text_color=RED, height=18)
+        self.ed_cuts = ctk.CTkLabel(info, text="", font=self.F["small"], text_color=ACCENT_TEXT, height=18)
         self.ed_cuts.grid(row=0, column=1)
         self.ed_len = ctk.CTkLabel(info, text="", font=self.F["small"], text_color=MUTED, height=18)
         self.ed_len.grid(row=0, column=2, sticky="e")
@@ -2287,7 +2297,9 @@ class App(ctk.CTk):
             row=6, column=0, columnspan=2, sticky="we", padx=12, pady=(12, 14))
 
         for seq, fn in (("<Left>", lambda: self._ed_step(-1)), ("<Right>", lambda: self._ed_step(1)),
-                        ("<space>", self.ed_play), ("<Control-z>", self.ed_undo_last)):
+                        ("<space>", self.ed_play), ("<Control-z>", self.ed_undo_last),
+                        ("<Delete>", self.ed_delete_clip), ("<BackSpace>", self.ed_delete_clip),
+                        ("<s>", self.ed_split)):
             self.bind(seq, lambda e, f=fn: self._ed_key(f), add="+")
 
     # ---- loading
@@ -2329,6 +2341,7 @@ class App(ctk.CTk):
         self.ed = editor_engine.new_edit(info)
         self.ed_undo = []
         self.ed_t = 0.0
+        self.ed_sel = None
         self.ed_frame = None
         self.ed_tiles = {}
         self.ed_tile_n = 0
@@ -2448,7 +2461,7 @@ class App(ctk.CTk):
         self.ed["cy"] = min(max(cy + (e.y - y) / h, hy), 1 - hy)
         self._ed_draw_preview()
 
-    # ---- timeline
+    # ---- timeline (a row of clips: click to select, Split to cut one in two, Delete to remove one)
     def _ed_color(self, pair):
         return pair[1] if ctk.get_appearance_mode() == "Dark" else pair[0]
 
@@ -2461,7 +2474,7 @@ class App(ctk.CTk):
         tile_h = h - 8
         ratio = (self.ed_info["width"] / self.ed_info["height"]) if self.ed_info["has_video"] and \
             self.ed_info["height"] else 16 / 9
-        n = max(4, min(40, round((w - 20) / max(tile_h * ratio, 20))))
+        n = max(6, min(60, round((w - 20) / max(tile_h * ratio, 20)) * 2))
         if n != self.ed_tile_n and self.ed_info["has_video"]:
             self.ed_tile_n = n
             self.ed_tiles = {}
@@ -2475,17 +2488,35 @@ class App(ctk.CTk):
                 self.thumb_pool.submit(one, i)
         self._ed_draw_timeline()
 
-    def _ed_x(self, t):
-        w = self.ed_tl.winfo_width()
-        return 10 + (w - 20) * t / self.ed_info["duration"]
+    def _ed_scale_len(self):
+        """Timeline length used for drawing. Kept steady while a clip edge is being dragged."""
+        L = editor_engine.sequence_length(self.ed)
+        if self.ed_drag and self.ed_drag[0] in ("left", "right"):
+            return max(self.ed_drag[6], L + max(self.ed_gap, 0))
+        return max(L, 0.001)
 
-    def _ed_t_at(self, x):
+    def _ed_layout(self):
+        """[(index, timeline start, timeline end)] for drawing, including a temporary gap while trimming."""
+        out, pos = [], 0.0
+        for i, (a, b) in enumerate(self.ed["clips"]):
+            if self.ed_drag and self.ed_drag[0] == "left" and i == self.ed_drag[1]:
+                pos += self.ed_gap
+            out.append((i, pos, pos + (b - a)))
+            pos += b - a
+        return out
+
+    def _ed_x(self, T):
         w = self.ed_tl.winfo_width()
-        return min(max((x - 10) / max(w - 20, 1), 0), 1) * self.ed_info["duration"]
+        return 10 + (w - 20) * T / self._ed_scale_len()
+
+    def _ed_T_at(self, x):
+        w = self.ed_tl.winfo_width()
+        return min(max((x - 10) / max(w - 20, 1), 0), 1) * self._ed_scale_len()
 
     def _ed_draw_timeline(self):
         cv = self.ed_tl
-        cv.configure(bg=self._ed_color(CARD))
+        card = self._ed_color(CARD)
+        cv.configure(bg=card)
         cv.delete("all")
         if not self.ed:
             return
@@ -2493,93 +2524,121 @@ class App(ctk.CTk):
         tw, th = w - 20, h - 8
         if tw < 10:
             return
-        strip = Image.new("RGB", (tw, th), _hex_rgba(self._ed_color(INPUT))[:3])
-        n = self.ed_tile_n
-        if n and self.ed_info["has_video"]:
-            slot = tw / n
-            for i, tile in self.ed_tiles.items():
-                if tile is None:
-                    continue
-                sw = int(slot * (i + 1)) - int(slot * i)
-                sc = max(sw / tile.width, th / tile.height)
-                t2 = tile.resize((max(1, int(tile.width * sc)), max(1, int(tile.height * sc))), Image.BILINEAR)
-                left = (t2.width - sw) // 2
-                strip.paste(t2.crop((left, (t2.height - th) // 2, left + sw, (t2.height - th) // 2 + th)),
-                            (int(slot * i), 0))
-        elif not self.ed_info["has_video"]:
-            d = ImageDraw.Draw(strip)  # a simple waveform-like pattern for sound files
-            import math
-            mid = th // 2
-            col = _hex_rgba(self._ed_color(FAINT))[:3]
-            for x in range(0, tw, 3):
-                a = (0.35 + 0.65 * abs(math.sin(x * 0.07) * math.sin(x * 0.013))) * (th * 0.42)
-                d.line((x, mid - a, x, mid + a), fill=col, width=2)
-        dur = self.ed_info["duration"]
-
-        def px(t):
-            return int(tw * t / dur)
-
-        def shade(a, b, color, alpha):
-            a, b = max(px(a), 0), min(px(b), tw)
-            if b > a:
-                region = strip.crop((a, 0, b, th))
-                strip.paste(Image.blend(region, Image.new("RGB", region.size, color), alpha), (a, 0))
-
-        e = self.ed
-        shade(0, e["start"], (0, 0, 0), 0.62)
-        shade(e["end"], dur, (0, 0, 0), 0.62)
-        for a, b in e["removed"]:
-            shade(max(a, e["start"]), min(b, e["end"]), (217, 45, 32), 0.55)
-        self.ed_strip_photo = ImageTk.PhotoImage(strip)
-        cv.create_image(10, 4, image=self.ed_strip_photo, anchor="nw")
-        for s in e["splits"]:
-            x = self._ed_x(s)
-            cv.create_line(x, 4, x, h - 4, fill="#FFFFFF", width=1, dash=(3, 2))
+        if not self.ed["clips"]:
+            cv.create_text(w // 2, h // 2, text="The timeline is empty. Press Undo (Ctrl+Z) to bring clips back.",
+                           fill=self._ed_color(MUTED), font=(self.fonts["text"], 10))
+            return
+        info, n = self.ed_info, self.ed_tile_n
+        dur = info["duration"]
+        bg = _hex_rgba(self._ed_color(INPUT))[:3]
+        slot = th * ((info["width"] / info["height"]) if info["has_video"] and info["height"] else 16 / 9)
+        slot = max(int(slot), 12)
+        layout = self._ed_layout()
         acc = self._ed_color(ACCENT)
-        xs, xe = self._ed_x(e["start"]), self._ed_x(e["end"])
-        cv.create_rectangle(xs, 3, xe, h - 3, outline=acc, width=2)
-        for x, side in ((xs, -1), (xe, 1)):
-            cv.create_rectangle(x - 5 if side < 0 else x - 4, 2, x + 4 if side < 0 else x + 5, h - 2,
-                                fill=acc, outline="")
-            cv.create_line(x, h // 2 - 7, x, h // 2 + 7, fill="#FFFFFF", width=2)
+        self.ed_strip_photos = []
+        for i, p0, p1 in layout:
+            a, _ = self.ed["clips"][i]
+            x0, x1 = int(self._ed_x(p0)), int(self._ed_x(p1))
+            cw = max(x1 - x0 - 3, 2)  # 3 px gap between clips
+            strip = Image.new("RGB", (cw, th), bg)
+            if info["has_video"] and n:
+                for sx in range(0, cw, slot):
+                    T = p0 + (sx + slot / 2) / max(x1 - x0, 1) * (p1 - p0)
+                    k = min(n - 1, max(0, int((a + (T - p0)) / dur * n)))
+                    tile = self.ed_tiles.get(k)
+                    if tile is None:
+                        continue
+                    sc = max(slot / tile.width, th / tile.height)
+                    t2 = tile.resize((max(1, int(tile.width * sc)), max(1, int(tile.height * sc))), Image.BILINEAR)
+                    left = (t2.width - slot) // 2
+                    strip.paste(t2.crop((left, (t2.height - th) // 2, left + slot, (t2.height - th) // 2 + th)),
+                                (sx, 0))
+            elif not info["has_video"]:
+                import math
+                d = ImageDraw.Draw(strip)
+                mid, col = th // 2, _hex_rgba(self._ed_color(FAINT))[:3]
+                for sx in range(0, cw, 3):
+                    src = a + (sx / max(x1 - x0, 1)) * (p1 - p0)
+                    amp = (0.35 + 0.65 * abs(math.sin(src * 9.0) * math.sin(src * 1.7))) * (th * 0.42)
+                    d.line((sx, mid - amp, sx, mid + amp), fill=col, width=2)
+            # rounded corners
+            mask = Image.new("L", (cw * 2, th * 2), 0)
+            ImageDraw.Draw(mask).rounded_rectangle((0, 0, cw * 2 - 1, th * 2 - 1), radius=12, fill=255)
+            mask = mask.resize((cw, th), Image.LANCZOS)
+            framed = Image.new("RGB", (cw, th), _hex_rgba(card)[:3])
+            framed.paste(strip, (0, 0), mask)
+            ph = ImageTk.PhotoImage(framed)
+            self.ed_strip_photos.append(ph)
+            cv.create_image(x0 + 1, 4, image=ph, anchor="nw")
+            if i == self.ed_sel:
+                xa, xb = x0 + 1, x0 + 1 + cw
+                cv.create_rectangle(xa, 3, xb, h - 3, outline=acc, width=3)
+                for x in (xa, xb):
+                    cv.create_rectangle(x - 5, 2, x + 5, h - 2, fill=acc, outline="")
+                    cv.create_line(x, h // 2 - 8, x, h // 2 + 8, fill="#FFFFFF", width=2)
         xp = self._ed_x(self.ed_t)
         cv.create_line(xp, 0, xp, h, fill="#FFFFFF", width=2)
         cv.create_polygon(xp - 6, 0, xp + 6, 0, xp, 7, fill="#FFFFFF", outline="")
 
     def _ed_tl_press(self, e):
-        if not self.ed:
+        if not self.ed or not self.ed["clips"]:
             return
-        xs, xe = self._ed_x(self.ed["start"]), self._ed_x(self.ed["end"])
-        if abs(e.x - xs) <= 8:
-            self._ed_push("trim")
-            self.ed_drag = ("start",)
-        elif abs(e.x - xe) <= 8:
-            self._ed_push("trim")
-            self.ed_drag = ("end",)
-        else:
-            self.ed_drag = ("seek",)
-            self._ed_seek(self._ed_t_at(e.x))
+        self.ed_tl.focus_set()
+        if self.ed_sel is not None and self.ed_sel < len(self.ed["clips"]):
+            for i, p0, p1 in self._ed_layout():
+                if i != self.ed_sel:
+                    continue
+                for side, x in (("left", self._ed_x(p0) + 1), ("right", self._ed_x(p1) - 2)):
+                    if abs(e.x - x) <= 9:
+                        self._ed_push(None)
+                        a, b = self.ed["clips"][i]
+                        self.ed_gap = 0.0
+                        self.ed_drag = (side, i, a, b, e.x, (self.ed_tl.winfo_width() - 20) /
+                                        self._ed_scale_len(), self._ed_scale_len())
+                        return
+        T = self._ed_T_at(e.x)
+        L = editor_engine.sequence_length(self.ed)
+        self.ed_sel = editor_engine.clip_at(self.ed, T)[0] if T < L else None
+        self.ed_drag = ("seek",)
+        self._ed_seek(T)
 
     def _ed_tl_move(self, e):
         if not self.ed or not self.ed_drag:
             return
-        t = self._ed_t_at(e.x)
         kind = self.ed_drag[0]
-        if kind == "start":
-            self.ed["start"] = round(min(t, self.ed["end"] - 0.1), 3)
-            self._ed_seek(self.ed["start"], changed=True)
-        elif kind == "end":
-            self.ed["end"] = round(max(t, self.ed["start"] + 0.1), 3)
-            self._ed_seek(max(self.ed["end"] - 0.05, 0), changed=True)
-        elif kind == "seek":
-            self._ed_seek(t)
+        if kind == "seek":
+            self._ed_seek(self._ed_T_at(e.x))
+            return
+        _, i, a0, b0, x0, pps, _ = self.ed_drag
+        d = (e.x - x0) / pps
+        dur = self.ed_info["duration"]
+        if kind == "left":
+            a = min(max(a0 + d, 0.0), b0 - editor_engine.MIN_CLIP)
+            self.ed["clips"][i][0] = round(a, 3)
+            self.ed_gap = a - a0
+            show = a
+        else:
+            b = max(min(b0 + d, dur), a0 + editor_engine.MIN_CLIP)
+            self.ed["clips"][i][1] = round(b, 3)
+            show = max(b - 0.05, a0)
+        pos = sum(c[1] - c[0] for c in self.ed["clips"][:i])
+        self.ed_t = pos + (show - self.ed["clips"][i][0])
+        self._ed_request_frame(show)
+        self._ed_update_info()
+        self._ed_draw_timeline()
 
     def _ed_tl_release(self, e):
+        was_trim = self.ed_drag and self.ed_drag[0] in ("left", "right")
         self.ed_drag = None
+        self.ed_gap = 0.0
+        if was_trim:
+            self.ed_t = min(self.ed_t, editor_engine.sequence_length(self.ed))
+            self._ed_changed()
 
-    def _ed_seek(self, t, changed=False):
-        self.ed_t = min(max(t, 0.0), self.ed_info["duration"])
-        self._ed_request_frame(self.ed_t)
+    def _ed_seek(self, T, changed=False):
+        L = editor_engine.sequence_length(self.ed)
+        self.ed_t = min(max(T, 0.0), L)
+        self._ed_request_frame(editor_engine.source_time(self.ed, min(self.ed_t, max(L - 0.01, 0))))
         self._ed_update_info()
         self._ed_draw_timeline()
 
@@ -2615,26 +2674,33 @@ class App(ctk.CTk):
             return
         self.ed = self.ed_undo.pop()
         self.ed_last_push = (None, 0.0)
+        if self.ed_sel is not None and self.ed_sel >= len(self.ed["clips"]):
+            self.ed_sel = None
+        self.ed_t = min(self.ed_t, editor_engine.sequence_length(self.ed))
         self._ed_sync_controls()
+        self._ed_seek(self.ed_t)
 
     def ed_split(self):
         if not self.ed:
             return
         self._ed_push(None)
-        if not editor_engine.add_split(self.ed, self.ed_info["duration"], self.ed_t):
+        if editor_engine.split_at(self.ed, self.ed_t) is None:
             self.ed_undo.pop()
-            self.show_toast("Move the playhead to where you want to split")
+            self.show_toast("Move the playhead inside a clip, away from its edges, then click Split")
             return
+        self.ed_sel = None
         self._ed_changed()
 
-    def ed_toggle_section(self):
+    def ed_delete_clip(self):
         if not self.ed:
             return
-        if not self.ed["splits"]:
-            self.show_toast("Split first: move the playhead to each end of the part, and click Split")
+        if self.ed_sel is None or self.ed_sel >= len(self.ed["clips"]):
+            self.show_toast("Click a clip on the timeline to select it, then press Delete")
             return
         self._ed_push(None)
-        editor_engine.toggle_section(self.ed, self.ed_info["duration"], self.ed_t)
+        editor_engine.delete_clip(self.ed, self.ed_sel)
+        self.ed_sel = None
+        self._ed_seek(self.ed_t)
         self._ed_changed()
 
     def ed_rotate(self):
@@ -2728,16 +2794,18 @@ class App(ctk.CTk):
         e, info = self.ed, self.ed_info
         if not e:
             return
-        self.ed_time.configure(text=f"{fmt_clock(self.ed_t)} / {fmt_clock(info['duration'])}")
-        self.ed_keep.configure(text=f"Keep {fmt_clock(e['start'])} to {fmt_clock(e['end'])}")
-        nrem = len([r for r in e["removed"] if r[1] > e["start"] and r[0] < e["end"]])
-        self.ed_cuts.configure(text=f"{nrem} section{'s' if nrem != 1 else ''} removed" if nrem else "")
+        L = editor_engine.sequence_length(e)
+        self.ed_time.configure(text=f"{fmt_clock(self.ed_t)} / {fmt_clock(L)}")
+        n = len(e["clips"])
+        self.ed_keep.configure(text=f"{n} clip{'s' if n != 1 else ''}" + ("" if n else " (press Undo)"))
+        if self.ed_sel is not None and self.ed_sel < n:
+            a, b = e["clips"][self.ed_sel]
+            self.ed_cuts.configure(text=f"Clip {self.ed_sel + 1} selected   ·   {fmt_clock(b - a)}   ·   "
+                                        "Delete removes it")
+        else:
+            self.ed_cuts.configure(text="")
         out = editor_engine.output_duration(e)
         self.ed_len.configure(text=f"New length {fmt_clock(out, False)}")
-        sec = editor_engine.section_at(e, info["duration"], self.ed_t)
-        is_removed = any(abs(r[0] - sec[0]) < 1e-3 and abs(r[1] - sec[1]) < 1e-3 for r in e["removed"])
-        self.ed_remove_btn.configure(text="Restore section" if is_removed else "Remove section",
-                                     image=self.icon("retry" if is_removed else "close", 15, TEXT2, nudge=1))
         if info["has_video"]:
             self.ed_crop_hint.configure(
                 text="Drag the box on the preview to choose what's kept." if e["aspect"] != "Original"
@@ -2773,7 +2841,11 @@ class App(ctk.CTk):
         if not self.ed:
             return
         self._ed_stop_player()
-        cmd = editor_engine.preview_command(self.ed_info, self.ed, self.ed_t)
+        if not self.ed["clips"]:
+            return
+        i, pos = editor_engine.clip_at(self.ed, self.ed_t)
+        a, b = self.ed["clips"][i]
+        cmd = editor_engine.preview_command(self.ed_info, self.ed, min(a + self.ed_t - pos, b), b)
         if not cmd:
             open_path(self.ed_info["path"])
             return
@@ -2784,7 +2856,7 @@ class App(ctk.CTk):
         except OSError:
             open_path(self.ed_info["path"])
             return
-        self.show_toast("Playing from the playhead with your edits. Press Esc to close it.", 4000)
+        self.show_toast("Playing this clip from the playhead, with your edits. Press Esc to close it.", 4000)
 
     def ed_export(self):
         if not self.ed:
