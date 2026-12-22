@@ -17,7 +17,8 @@
   delete it like a video clip, with its own volume
 - **Mute the video's own sound** with the speaker button on the video track, and mute any audio track the
   same way
-- **Right-click a clip** for Separate audio, Split at playhead, Copy to a new track and Delete clip.
+- **Right-click a clip** for Separate audio, Split at playhead, Copy to a new track and Delete clip, in a menu
+  drawn in the app's own style (the right-click menu on text boxes now matches it too).
   **Separate audio** puts that clip's sound on an audio track, so it can be moved, trimmed or deleted apart
   from the picture (the Separate audio button in the panel does every clip). Clips can be dragged between
   tracks of the same kind

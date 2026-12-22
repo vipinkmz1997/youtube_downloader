@@ -425,6 +425,12 @@ def _draw_icon(name, rgba, px):
     elif name == "plus":
         line([(50, 14), (50, 86)], 12)
         line([(14, 50), (86, 50)], 12)
+    elif name == "copy":
+        d.rounded_rectangle(P((30, 30), (90, 90)), radius=9 * k, outline=255, width=int(8 * k))
+        line([(14, 66), (14, 22), (22, 12), (66, 12)], 8)
+    elif name == "select_all":
+        d.rounded_rectangle(P((10, 10), (90, 90)), radius=10 * k, outline=255, width=int(7 * k))
+        d.rounded_rectangle(P((28, 34), (72, 66)), radius=4 * k, fill=255)
     elif name == "close":
         line([(22, 22), (78, 78)], 12)
         line([(78, 22), (22, 78)], 12)
@@ -750,6 +756,146 @@ class Tooltip:
             self.tip = None
 
 
+class PopupMenu:
+    """Right-click menu in the app's own style: a rounded card with icons, shortcut hints and hover rows.
+    Items are dicts {label, icon, command, hint, enabled, danger}, or None for a divider line."""
+
+    KEY = "#010203"  # see-through colour, so the card's rounded corners show what's behind
+
+    def __init__(self, app):
+        self.app = app
+        self.win = None
+        self.rows = []
+        self.hot = -1
+
+    def show(self, x_root, y_root, items):
+        self.close()
+        app = self.app
+        w = tk.Toplevel(app)
+        w.withdraw()
+        w.overrideredirect(True)
+        w.attributes("-topmost", True)
+        w.configure(bg=self.KEY)
+        try:
+            w.attributes("-transparentcolor", self.KEY)
+        except tk.TclError:
+            pass
+        card = ctk.CTkFrame(w, fg_color=CARD, bg_color=self.KEY, border_color=BORDER_STRONG, border_width=1,
+                            corner_radius=12)
+        card.pack()
+        pad = ctk.CTkFrame(card, fg_color="transparent")
+        pad.pack(padx=6, pady=6)
+        self.rows = []
+        for it in items:
+            if it is None:
+                line = BORDER_STRONG[1] if ctk.get_appearance_mode() == "Dark" else BORDER[0]
+                tk.Frame(pad, height=1, bg=line, bd=0, highlightthickness=0).pack(fill="x", padx=12, pady=5)
+                continue
+            on = it.get("enabled", True)
+            col = (RED if it.get("danger") else TEXT2) if on else FAINT
+            row = ctk.CTkFrame(pad, fg_color="transparent", corner_radius=8, height=34, width=232)
+            row.pack(fill="x")
+            row.pack_propagate(False)
+            ctk.CTkLabel(row, text="", image=app.icon(it.get("icon") or "check", 15, col), width=20
+                         ).pack(side="left", padx=(10, 8))
+            ctk.CTkLabel(row, text=it["label"], font=app.F["body"],
+                         text_color=(RED if it.get("danger") else TEXT) if on else FAINT, anchor="w"
+                         ).pack(side="left")
+            if it.get("hint"):
+                ctk.CTkLabel(row, text=it["hint"], font=app.F["small"], text_color=FAINT).pack(side="right",
+                                                                                               padx=(12, 10))
+            self.rows.append((row, it, on))
+        self.win, self.hot = w, -1
+        w.bind("<Motion>", self._motion)
+        w.bind("<Leave>", lambda e: self._light(-1))
+        w.bind("<ButtonRelease-1>", self._release)
+        w.bind("<ButtonPress-1>", self._press_outside)
+        w.bind("<ButtonPress-3>", self._press_outside)
+        w.bind("<Escape>", lambda e: self.close())
+        w.bind("<Up>", lambda e: self._step(-1))
+        w.bind("<Down>", lambda e: self._step(1))
+        w.bind("<Return>", lambda e: self._run(self.hot))
+        self.had_focus = False
+        w.bind("<FocusIn>", lambda e: setattr(self, "had_focus", True))
+        w.bind("<FocusOut>", lambda e: w.after(80, lambda: self._focus_lost(w)))
+        w.update_idletasks()
+        ww, wh = w.winfo_reqwidth(), w.winfo_reqheight()
+        sw, sh = app.winfo_screenwidth(), app.winfo_screenheight()
+        x = min(x_root + 2, sw - ww - 4)
+        y = y_root + 2 if y_root + wh + 8 < sh else max(4, y_root - wh - 2)
+        w.geometry(f"+{x}+{y}")
+        w.deiconify()
+        w.lift()
+        w.focus_force()
+        try:
+            w.grab_set()
+        except tk.TclError:
+            pass
+
+    def _row_at(self, x_root, y_root):
+        for n, (row, _, _) in enumerate(self.rows):
+            rx, ry = row.winfo_rootx(), row.winfo_rooty()
+            if rx <= x_root < rx + row.winfo_width() and ry <= y_root < ry + row.winfo_height():
+                return n
+        return -1
+
+    def _light(self, n):
+        if n == self.hot or not self.win:
+            return
+        if 0 <= self.hot < len(self.rows):
+            self.rows[self.hot][0].configure(fg_color="transparent")
+        self.hot = n
+        if 0 <= n < len(self.rows) and self.rows[n][2]:
+            self.rows[n][0].configure(fg_color=HOVER)
+            self.win.configure(cursor="hand2")
+        else:
+            self.win.configure(cursor="")
+
+    def _step(self, d):
+        ok = [n for n, r in enumerate(self.rows) if r[2]]
+        if ok:
+            pos = ok.index(self.hot) + d if self.hot in ok else (0 if d > 0 else -1)
+            self._light(ok[pos % len(ok)])
+
+    def _motion(self, e):
+        self._light(self._row_at(e.x_root, e.y_root))
+
+    def _inside(self, x_root, y_root):
+        w = self.win
+        return w and w.winfo_rootx() <= x_root < w.winfo_rootx() + w.winfo_width() \
+            and w.winfo_rooty() <= y_root < w.winfo_rooty() + w.winfo_height()
+
+    def _press_outside(self, e):
+        if not self._inside(e.x_root, e.y_root):
+            self.close()
+
+    def _release(self, e):
+        if self._inside(e.x_root, e.y_root):
+            self._run(self._row_at(e.x_root, e.y_root))
+
+    def _focus_lost(self, w):
+        # only when this menu had focus and the person moved to another program
+        if self.win is w and self.had_focus and w.focus_get() is None:
+            self.close()
+
+    def _run(self, n):
+        if not (0 <= n < len(self.rows)) or not self.rows[n][2]:
+            return
+        cmd = self.rows[n][1].get("command")
+        self.close()
+        if cmd:
+            self.app.after(10, cmd)
+
+    def close(self):
+        if self.win:
+            try:
+                self.win.grab_release()
+                self.win.destroy()
+            except tk.TclError:
+                pass
+        self.win, self.rows, self.hot = None, [], -1
+
+
 class NavItem(ctk.CTkFrame):
     """Sidebar navigation entry with icon, label, active state and a count badge."""
 
@@ -904,13 +1050,8 @@ class App(ctk.CTk):
     # ------------------------------------------------------ right-click menu
     def _build_context_menu(self):
         """Cut / Copy / Paste / Select all on every text field and text box."""
-        self.ctx_menu = tk.Menu(self, tearoff=0, font=(self.fonts["text"], 10), relief="flat", bd=1,
-                                activeborderwidth=0)
+        self.popup = PopupMenu(self)
         self.ctx_target = None
-        for label, action in (("Cut", "<<Cut>>"), ("Copy", "<<Copy>>"), ("Paste", "<<Paste>>")):
-            self.ctx_menu.add_command(label=label, command=lambda a=action: self._ctx_do(a))
-        self.ctx_menu.add_separator()
-        self.ctx_menu.add_command(label="Select all", command=lambda: self._ctx_do("select_all"))
         self.bind_class("Entry", "<Button-3>", self._ctx_show, add="+")
         self.bind_class("Text", "<Button-3>", self._ctx_show, add="+")
 
@@ -926,18 +1067,17 @@ class App(ctk.CTk):
             has_clip = bool(self.clipboard_get())
         except tk.TclError:
             has_clip = False
-        dark = ctk.get_appearance_mode() == "Dark"
-        self.ctx_menu.configure(bg="#1A1D24" if dark else "#FFFFFF", fg="#ECEEF2" if dark else "#0E1116",
-                                activebackground="#2A2D7A" if dark else "#E9E8FD",
-                                activeforeground="#FFFFFF" if dark else "#0E1116",
-                                disabledforeground="#5A606C" if dark else "#A0A6B1")
-        self.ctx_menu.entryconfigure("Cut", state="normal" if editable and has_sel else "disabled")
-        self.ctx_menu.entryconfigure("Copy", state="normal" if has_sel else "disabled")
-        self.ctx_menu.entryconfigure("Paste", state="normal" if editable and has_clip else "disabled")
-        try:
-            self.ctx_menu.tk_popup(event.x_root, event.y_root)
-        finally:
-            self.ctx_menu.grab_release()
+        self.popup.show(event.x_root, event.y_root, [
+            {"label": "Cut", "icon": "scissors", "hint": "Ctrl+X", "enabled": editable and has_sel,
+             "command": lambda: self._ctx_do("<<Cut>>")},
+            {"label": "Copy", "icon": "copy", "hint": "Ctrl+C", "enabled": has_sel,
+             "command": lambda: self._ctx_do("<<Copy>>")},
+            {"label": "Paste", "icon": "paste", "hint": "Ctrl+V", "enabled": editable and has_clip,
+             "command": lambda: self._ctx_do("<<Paste>>")},
+            None,
+            {"label": "Select all", "icon": "select_all", "hint": "Ctrl+A",
+             "command": lambda: self._ctx_do("select_all")},
+        ])
         return "break"
 
     def _ctx_do(self, action):
@@ -2228,8 +2368,6 @@ class App(ctk.CTk):
         self.ed_tl.bind("<B1-Motion>", self._ed_tl_move)
         self.ed_tl.bind("<ButtonRelease-1>", self._ed_tl_release)
         self.ed_tl.bind("<Button-3>", self._ed_tl_menu)
-        self.ed_menu = tk.Menu(self, tearoff=0, font=(self.fonts["text"], 10), relief="flat", bd=1,
-                               activeborderwidth=0)
         info = ctk.CTkFrame(tl, fg_color="transparent")
         info.grid(row=2, column=0, sticky="we", padx=16, pady=(8, 12))
         info.grid_columnconfigure(1, weight=1)
@@ -2964,31 +3102,26 @@ class App(ctk.CTk):
         self._ed_draw_timeline()
         self._ed_update_info()
         c = E.track(self.ed, row)[i]
-        m = self.ed_menu
-        m.delete(0, "end")
-        dark = ctk.get_appearance_mode() == "Dark"
-        m.configure(bg="#1A1D24" if dark else "#FFFFFF", fg="#ECEEF2" if dark else "#0E1116",
-                    activebackground="#2A2D7A" if dark else "#E9E8FD",
-                    activeforeground="#FFFFFF" if dark else "#0E1116",
-                    disabledforeground="#5A606C" if dark else "#A0A6B1")
         inside = c["at"] < self.ed_t < E.clip_end(self.ed, c, row)
+        items = []
         if row[0] == "v":
             has = c.get("has_audio", self.ed_info["has_audio"])
             if c.get("muted"):
-                m.add_command(label="Turn this clip's sound back on", command=lambda: self.ed_clip_sound(row, i))
+                items.append({"label": "Turn sound back on", "icon": "speaker",
+                              "command": lambda: self.ed_clip_sound(row, i)})
             else:
-                m.add_command(label="Separate audio", state="normal" if has else "disabled",
-                              command=lambda: self.ed_separate_audio([(row, i)]))
-            m.add_separator()
-        m.add_command(label="Split at playhead" + ("" if inside else "  (move the playhead onto it)"),
-                      state="normal" if inside else "disabled", command=self.ed_split)
-        m.add_command(label="Copy to a new track", command=lambda: self.ed_copy_to_track(row, i))
-        m.add_separator()
-        m.add_command(label="Delete clip", command=self.ed_delete_clip)
-        try:
-            m.tk_popup(e.x_root, e.y_root)
-        finally:
-            m.grab_release()
+                items.append({"label": "Separate audio", "icon": "music", "enabled": bool(has),
+                              "hint": "" if has else "No sound",
+                              "command": lambda: self.ed_separate_audio([(row, i)])})
+            items.append(None)
+        items += [
+            {"label": "Split at playhead", "icon": "split", "hint": "S" if inside else "Move playhead here",
+             "enabled": inside, "command": self.ed_split},
+            {"label": "Copy to a new track", "icon": "copy", "command": lambda: self.ed_copy_to_track(row, i)},
+            None,
+            {"label": "Delete clip", "icon": "trash", "hint": "Del", "danger": True, "command": self.ed_delete_clip},
+        ]
+        self.popup.show(e.x_root, e.y_root, items)
 
     def ed_clip_sound(self, row, i):
         self._ed_push(None)
