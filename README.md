@@ -35,6 +35,7 @@ interface and [yt-dlp](https://github.com/yt-dlp/yt-dlp) for downloading.
 
 **Settings**
 - Dark, light or system theme
+- A plain-language Privacy summary
 - Default folder, how files are named, how many downloads run at once, speed limit
 - Optional sign-in through your browser, for age-restricted or members-only videos
 - One-click **Update yt-dlp** button
@@ -62,6 +63,32 @@ and many news, sports and education sites. Full list:
 - Websites change often. If a site stops working, use **Settings → Update yt-dlp**.
 - The clipboard pickup only watches for YouTube links. For other sites, paste the link yourself.
 - For a site with no dedicated support, the app still tries to find a video on the page, but it may not work.
+
+## Privacy
+
+YT Downloader runs entirely on your PC. **There's no account, no ads, no analytics and no tracking.**
+The app never sends anything about you, or what you download, to the developer or anyone else.
+
+**What it connects to**
+| When | Connects to | What it sends |
+|---|---|---|
+| Fetching and downloading | The website the link is from, and its thumbnail images | The same requests your browser would make. That site sees your IP address, as when you visit it |
+| *Skip sponsor segments* (off by default) | [SponsorBlock](https://sponsor.ajay.app) | The first 4 characters of a scrambled (hashed) video ID, so it can't tell which video you're watching |
+| *Use cookies from* a browser (off by default) | Only the website being downloaded from | Your sign-in cookies for that site, read from your browser on this PC |
+| **Update yt-dlp** button | PyPI, the Python package site | A normal package download |
+| `Install.bat` | PyPI and, if Python or ffmpeg is missing, Microsoft's winget catalogue | Normal package downloads |
+| **Full list online** in Supported sites | GitHub, in your browser | Only when you click it |
+
+**What it stores, only on your PC**
+- **History:** title, link, file location, date, size and format of each finished download. You can clear it any time on the History page.
+- **Settings and unfinished downloads**, in `%LOCALAPPDATA%\YT Downloader`.
+- **Your downloaded files**, in the folder you choose.
+
+**Clipboard watching** (on by default) checks copied text on this PC for YouTube links and fills in the
+link box. Nothing you copy is saved or sent anywhere. Turn it off under **Settings → Behaviour**.
+
+Uninstalling asks whether to delete your settings and history as well. The same summary is in the
+app under **Settings → Privacy**.
 
 ## Requirements
 

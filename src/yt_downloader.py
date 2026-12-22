@@ -2220,6 +2220,28 @@ class App(ctk.CTk):
             menu(self.cookies_var, BROWSERS, 140))
         finish(c)
 
+        c = section("Privacy", "Your activity stays on this PC.")
+        points = (
+            ("check", "No account, no ads, no analytics or tracking. The app never sends anything about you "
+                      "to us or anyone else."),
+            ("globe", "It only connects to the website you download from (and its thumbnail images), "
+                      "just as your browser would. That site can see your IP address, as usual."),
+            ("history", "History, settings and unfinished downloads are saved only on this PC. Clear history "
+                        "any time on the History page."),
+            ("paste", "Clipboard watching reads copied text on this PC to spot YouTube links. Nothing is sent "
+                      "anywhere. Turn it off under Behaviour."),
+            ("link", "Optional extras: Skip sponsor segments asks SponsorBlock about a video using only a short, "
+                     "anonymous code. Use cookies from your browser shares your sign-in only with the site "
+                     "being downloaded from. Update yt-dlp contacts the Python package site (PyPI)."),
+        )
+        for name, text in points:
+            r = c.next_row
+            self.icon_tile(c, name, 28, radius=8).grid(row=r, column=0, sticky="nw", padx=(24, 0), pady=6)
+            ctk.CTkLabel(c, text=text, font=self.F["body"], text_color=TEXT2, anchor="w", justify="left",
+                         wraplength=760).grid(row=r, column=0, columnspan=2, sticky="w", padx=(66, 24), pady=6)
+            c.next_row = r + 1
+        finish(c)
+
         c = section("About & maintenance", "Keep the download engine up to date.")
         self.update_btn, self.update_label = row(
             c, f"yt-dlp {yt_dlp.version.__version__}",
