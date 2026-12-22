@@ -37,8 +37,8 @@ menu and **Settings → Apps**. No administrator rights are needed.
   Copy-protected services such as Netflix and Spotify can't be downloaded.
 - **Editor:** a timeline with several video and audio tracks to split, trim, move and reorder clips,
   separate a clip's sound, add music, other videos and subtitles, play and scrub through your edit, crop for Shorts and
-  Reels, rotate, change speed and look, and export as MP4, WEBM, GIF or MP3. Your original file is never
-  changed
+  Reels, rotate, change speed and look, save frames as pictures, save your edit as a project to finish later, and
+  export as MP4, WEBM, GIF or MP3. Your original file is never changed
 - Modern **dark and light** themes
 
 ## Privacy
