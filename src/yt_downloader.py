@@ -69,6 +69,8 @@ SUB_EXTS = {".srt", ".vtt", ".ass", ".ssa"}
 
 def file_kind(path):
     ext = os.path.splitext(path)[1].lower()
+    if ext == editor_engine.PROJECT_EXT:
+        return "project"
     return "video" if ext in VIDEO_EXTS else "sound" if ext in SOUND_EXTS else "subs" if ext in SUB_EXTS else "other"
 
 
@@ -417,6 +419,23 @@ def _draw_icon(name, rgba, px):
     elif name == "undo":
         d.arc(P((22, 26), (90, 94)), start=200, end=450, fill=255, width=int(10 * k))
         d.polygon(P((6, 44), (40, 24), (40, 64)), fill=255)
+    elif name == "redo":
+        d.arc(P((10, 26), (78, 94)), start=90, end=340, fill=255, width=int(10 * k))
+        d.polygon(P((94, 44), (60, 24), (60, 64)), fill=255)
+    elif name in ("zoom_in", "zoom_out"):
+        d.ellipse(P((8, 8), (68, 68)), outline=255, width=int(9 * k))
+        line([(62, 62), (90, 90)], 12)
+        line([(24, 38), (52, 38)], 8)
+        if name == "zoom_in":
+            line([(38, 24), (38, 52)], 8)
+    elif name == "save":
+        d.rounded_rectangle(P((10, 10), (90, 90)), radius=int(12 * k), outline=255, width=int(9 * k))
+        d.rectangle(P((30, 10), (66, 34)), fill=255)
+        d.rounded_rectangle(P((28, 56), (72, 90)), radius=int(4 * k), outline=255, width=int(8 * k))
+    elif name == "image":
+        d.rounded_rectangle(P((6, 14), (94, 86)), radius=int(12 * k), outline=255, width=int(9 * k))
+        d.polygon(P((16, 78), (40, 46), (58, 66), (68, 56), (86, 78)), fill=255)
+        d.ellipse(P((60, 24), (76, 40)), fill=255)
     elif name == "rotate":
         d.arc(P((12, 16), (84, 88)), start=120, end=400, fill=255, width=int(10 * k))
         d.polygon(P((62, 4), (94, 26), (60, 44)), fill=255)
@@ -1118,6 +1137,8 @@ class App(ctk.CTk, *_DND_BASE):
             return "Drop to open in the editor", ("unknown",)
         p = files[0]
         kind = file_kind(p)
+        if kind == "project":
+            return f"Drop to open the project {shorten(os.path.basename(p), 40)}", ("project", p)
         has_v = bool(self.ed) and self.ed_info["has_video"]
         if kind == "subs":
             if has_v:
@@ -1192,6 +1213,8 @@ class App(ctk.CTk, *_DND_BASE):
         kind = plan[0]
         if kind == "open":
             self.ed_load(plan[1])
+        elif kind == "project":
+            self.ed_open_project(plan[1])
         elif kind == "subs":
             self.show_page("editor")
             self._ed_read_sub_file(plan[1])
@@ -2439,8 +2462,20 @@ class App(ctk.CTk, *_DND_BASE):
         page.grid_columnconfigure(0, weight=1)
         page.grid_rowconfigure(1, weight=1)
         self.ed_sub, actions = self._header(page, "Editor", "Open a video to trim, crop and adjust it.")
-        self.ed_open_btn = self.ghost(actions, "Open video", self.ed_open_dialog, "folder", height=36)
-        self.ed_open_btn.pack(side="left")
+        self.ed_frame_btn = self.ghost(actions, "Save frame", self.ed_save_frame, "image", height=36,
+                                       tip="Save the picture at the playhead as a PNG, next to the original")
+        self.ed_save_btn = self.ghost(actions, "Save project", self.ed_save_project, "save", height=36,
+                                      tip="Save this edit to a project file to carry on later  (Ctrl+S)")
+        self.ed_open_btn = self.ghost(actions, "Open video", self.ed_open_dialog, "folder", height=36,
+                                      tip="Open a video, a song or a saved project  (Ctrl+O)")
+        self.ed_open_btn.pack(side="right")
+        self.ed_project_path = None
+        self.ed_saved_json = None
+        self.ed_pending_project = None
+        self.ed_redo = []
+        self.ed_zoom = 1.0
+        self.ed_scroll = 0.0
+        self.ed_snap = None
 
         self.ed_info = None
         self.ed = None
@@ -2510,25 +2545,29 @@ class App(ctk.CTk, *_DND_BASE):
         bar = ctk.CTkFrame(tl, fg_color="transparent")
         bar.grid(row=0, column=0, sticky="we", padx=14, pady=(12, 8))
         bar.grid_columnconfigure(4, weight=1)
-        self.ghost(bar, "", lambda: self._ed_step(-1), "chev_left", height=34, tip="Previous frame  (Left arrow)"
-                   ).grid(row=0, column=0)
+        self.ghost(bar, "", lambda: self._ed_step(-1), "chev_left", height=34, width=34,
+                   tip="Previous frame  (Left arrow)").grid(row=0, column=0)
         self.ed_play_btn = self.soft(bar, "Play", self.ed_play, "play", height=34, width=92)
         self.ed_play_btn.grid(row=0, column=1, padx=6)
         Tooltip(self.ed_play_btn, "Play or pause  (Space). Click or drag the timeline to jump anywhere.",
                 self.fonts["text"])
-        self.ghost(bar, "", lambda: self._ed_step(1), "chev_right", height=34, tip="Next frame  (Right arrow)"
-                   ).grid(row=0, column=2)
+        self.ghost(bar, "", lambda: self._ed_step(1), "chev_right", height=34, width=34,
+                   tip="Next frame  (Right arrow)").grid(row=0, column=2)
         self.ed_time = ctk.CTkLabel(bar, text="0:00.0 / 0:00.0", font=self.F["body_semi"], text_color=TEXT2)
         self.ed_time.grid(row=0, column=3, padx=(14, 0))
         self.ghost(bar, "Split", self.ed_split, "split", height=34,
                    tip="Cut the clip at the playhead into two clips  (S)"
                    ).grid(row=0, column=5, padx=(0, 6))
-        self.ed_remove_btn = self.ghost(bar, "Delete clip", self.ed_delete_clip, "trash", height=34,
-                                        tip="Delete the selected clip  (Delete or Backspace)")
+        self.ed_remove_btn = self.ghost(bar, "Delete", self.ed_delete_clip, "trash", height=34,
+                                        tip="Delete the selected clip  (Delete or Backspace). "
+                                            "Drag a clip to move it; hold Alt to stop it snapping.")
         self.ed_remove_btn.grid(row=0, column=6, padx=(0, 6))
-        self.ghost(bar, "Close gaps", self.ed_close_gaps, "magnet", height=34,
-                   tip="Slide the clips together so there are no gaps").grid(row=0, column=7, padx=(0, 6))
-        self.ghost(bar, "", self.ed_undo_last, "undo", height=34, tip="Undo  (Ctrl+Z)").grid(row=0, column=8)
+        self.ghost(bar, "", self.ed_close_gaps, "magnet", height=34,
+                   tip="Close gaps: slide the clips together so there are no gaps").grid(row=0, column=7, padx=(0, 6))
+        self.ghost(bar, "", self.ed_undo_last, "undo", height=34, width=34, tip="Undo  (Ctrl+Z)").grid(
+            row=0, column=8)
+        self.ghost(bar, "", self.ed_redo_last, "redo", height=34, width=34, tip="Redo  (Ctrl+Y)").grid(
+            row=0, column=9, padx=(6, 0))
 
         self.ed_tl = tk.Canvas(tl, height=150, highlightthickness=0, bd=0, cursor="hand2")
         self.ed_tl.grid(row=1, column=0, sticky="we", padx=(6, 14))
@@ -2537,15 +2576,30 @@ class App(ctk.CTk, *_DND_BASE):
         self.ed_tl.bind("<B1-Motion>", self._ed_tl_move)
         self.ed_tl.bind("<ButtonRelease-1>", self._ed_tl_release)
         self.ed_tl.bind("<Button-3>", self._ed_tl_menu)
+        self.ed_tl.bind("<Control-MouseWheel>", self._ed_wheel_zoom)
+        self.ed_tl.bind("<MouseWheel>", self._ed_wheel_scroll)
+        self.ed_tl.bind("<Shift-MouseWheel>", self._ed_wheel_scroll)
         info = ctk.CTkFrame(tl, fg_color="transparent")
         info.grid(row=2, column=0, sticky="we", padx=16, pady=(8, 12))
         info.grid_columnconfigure(1, weight=1)
         self.ed_keep = ctk.CTkLabel(info, text="", font=self.F["small"], text_color=MUTED, height=18)
         self.ed_keep.grid(row=0, column=0, sticky="w")
         self.ed_cuts = ctk.CTkLabel(info, text="", font=self.F["small"], text_color=ACCENT_TEXT, height=18)
-        self.ed_cuts.grid(row=0, column=1)
+        self.ed_cuts.grid(row=0, column=1, sticky="w", padx=(16, 0))
         self.ed_len = ctk.CTkLabel(info, text="", font=self.F["small"], text_color=MUTED, height=18)
         self.ed_len.grid(row=0, column=2, sticky="e")
+        zoom = ctk.CTkFrame(info, fg_color="transparent")
+        zoom.grid(row=0, column=3, sticky="e", padx=(14, 0))
+        self.ghost(zoom, "", lambda: self.ed_zoom_by(1 / 1.6), "zoom_out", height=26, width=30, border=False,
+                   tip="Zoom out  (minus key)").pack(side="left")
+        self.ed_zoom_lbl = ctk.CTkButton(zoom, text="Fit", width=46, height=26, fg_color="transparent",
+                                         hover_color=HOVER, text_color=TEXT2, font=self.F["small"],
+                                         command=lambda: self.ed_zoom_by(0))
+        self.ed_zoom_lbl.pack(side="left")
+        Tooltip(self.ed_zoom_lbl, "Show the whole timeline. Ctrl + mouse wheel zooms where you point; "
+                                  "the wheel scrolls when zoomed in.", self.fonts["text"])
+        self.ghost(zoom, "", lambda: self.ed_zoom_by(1.6), "zoom_in", height=26, width=30, border=False,
+                   tip="Zoom in  (plus key)").pack(side="left")
 
         # tools
         right = ctk.CTkFrame(self.ed_body, fg_color="transparent", width=330)
@@ -2672,29 +2726,65 @@ class App(ctk.CTk, *_DND_BASE):
 
         for seq, fn in (("<Left>", lambda: self._ed_step(-1)), ("<Right>", lambda: self._ed_step(1)),
                         ("<space>", self.ed_play), ("<Control-z>", self.ed_undo_last),
+                        ("<Control-y>", self.ed_redo_last), ("<Control-s>", self.ed_save_project),
+                        ("<plus>", lambda: self.ed_zoom_by(1.6)), ("<equal>", lambda: self.ed_zoom_by(1.6)),
+                        ("<minus>", lambda: self.ed_zoom_by(1 / 1.6)),
                         ("<Delete>", self.ed_delete_clip), ("<BackSpace>", self.ed_delete_clip),
                         ("<s>", self.ed_split)):
             self.bind(seq, lambda e, f=fn: self._ed_key(f), add="+")
+        self.bind("<Control-o>", lambda e: self.current_page == "editor" and self.ed_open_dialog(), add="+")
+        # with Shift: redo / save as (without Shift these keys arrive in capitals when Caps Lock is on)
+        self.bind("<Control-Z>", lambda e: self._ed_key(self.ed_redo_last if e.state & 1 else self.ed_undo_last),
+                  add="+")
+        self.bind("<Control-S>", lambda e: self._ed_key(lambda: self.ed_save_project(bool(e.state & 1))), add="+")
 
     # ---- loading
     def ed_open_dialog(self):
         path = filedialog.askopenfilename(
-            title="Open a video or song to edit",
-            filetypes=[("Videos and songs", "*.mp4 *.mkv *.webm *.mov *.m4v *.avi *.mp3 *.m4a *.opus *.flac "
-                                            "*.wav *.ogg"), ("All files", "*.*")])
-        if path:
-            self.ed_load(os.path.normpath(path))
+            title="Open a video, song or project to edit",
+            filetypes=[("Videos, songs and projects", "*.mp4 *.mkv *.webm *.mov *.m4v *.avi *.mp3 *.m4a *.opus "
+                                                      "*.flac *.wav *.ogg *" + editor_engine.PROJECT_EXT),
+                       ("Editor projects", "*" + editor_engine.PROJECT_EXT), ("All files", "*.*")])
+        if not path:
+            return
+        path = os.path.normpath(path)
+        if file_kind(path) == "project":
+            self.ed_open_project(path)
+        else:
+            self.ed_load(path)
 
-    def ed_load(self, path):
+    def _ed_snapshot_json(self):
+        import json
+        return json.dumps(self.ed, sort_keys=True) if self.ed else None
+
+    def _ed_is_dirty(self):
+        return bool(self.ed) and self._ed_snapshot_json() != self.ed_saved_json
+
+    def _ed_may_discard(self, doing="open another file"):
+        """Ask to save changes first. False when the person cancels."""
+        if not self._ed_is_dirty():
+            return True
+        name = os.path.basename(self.ed_project_path or self.ed_info["path"])
+        ans = messagebox.askyesnocancel(
+            "Save your edit?", f"Your edit of {name} has changes that aren't saved.\n\n"
+                               f"Save them as a project before you {doing}?", parent=self)
+        if ans is None:
+            return False
+        return self.ed_save_project() if ans else True
+
+    def ed_load(self, path, project=None):
         if not editor_engine.available():
             self.show_page("editor")
             return
         if not path or not os.path.exists(path):
             self.show_toast("That file isn't there any more")
             return
+        if not self._ed_may_discard():
+            return
         self._ed_stop_player()
         self.ed_token += 1
         tok = self.ed_token
+        self.ed_pending_project = dict(project, tok=tok) if project else None
         self.show_page("editor")
         self.ed_sub.configure(text=f"Opening {os.path.basename(path)}…")
 
@@ -2712,9 +2802,59 @@ class App(ctk.CTk, *_DND_BASE):
 
         threading.Thread(target=work, daemon=True).start()
 
+    def ed_open_project(self, path):
+        try:
+            media, edit = editor_engine.read_project(path)
+        except ValueError as ex:
+            self.show_toast(str(ex), 5000)
+            return
+        if not os.path.exists(media):  # moved together with the project?
+            near = os.path.join(os.path.dirname(path), os.path.basename(media))
+            if not os.path.exists(near):
+                self.show_toast(f"Can't find {shorten(os.path.basename(media), 40)}, the video this project "
+                                "edits. Put it back where it was, or next to the project file.", 6000)
+                return
+            media = near
+        self.ed_load(media, project={"path": path, "edit": edit})
+
+    def _ed_apply_project(self, proj):
+        E, info = editor_engine, self.ed_info
+        edit = proj["edit"]
+        if not info["has_video"] and edit["format"] != "MP3":
+            edit["format"], edit["quality"] = "MP3", E.QUALITY["MP3"][0]
+        files = E.project_files(edit, info)
+        missing = {p for p in files if not os.path.exists(p)}
+        gone = E.drop_missing(edit, missing) if missing else 0
+        self.ed = edit
+        self.ed_project_path = proj["path"]
+        tok = self.ed_token
+        for p, kind in files.items():
+            if p in missing:
+                continue
+            if kind == "video":
+                dur = max((c.get("src_dur") or c["b"] for k in E.video_keys(edit) for c in E.track(edit, k)
+                           if c.get("path") == p), default=1.0)
+                self.ed_xtiles[p] = {"tiles": {}, "n": 16, "dur": dur}
+                self._ed_make_tiles(p, dur, 16)
+        for p in {c.get("path") or info["path"] for _, c in E.all_sound_clips(edit)} - missing:
+            if not self.ed_waves.get(p):
+                def work(q=p):
+                    self.ed_waves[q] = E.waveform(q)
+                    self.events.put(("ed_refresh", tok))
+
+                threading.Thread(target=work, daemon=True).start()
+        msg = f"Opened the project {shorten(os.path.basename(proj['path']), 40)}"
+        if gone:
+            msg += (f". {gone} clip(s) were left out because their file is missing: "
+                    + ", ".join(shorten(os.path.basename(p), 30) for p in sorted(missing)))
+        self.show_toast(msg, 6000 if gone else 3500)
+
     def _ed_loaded(self, info):
         self.ed_info = info
         self.ed = editor_engine.new_edit(info)
+        self.ed_project_path = None
+        self.ed_redo = []
+        self.ed_zoom, self.ed_scroll = 1.0, 0.0
         self.ed_undo = []
         self.ed_t = 0.0
         self.ed_sel = None
@@ -2725,19 +2865,78 @@ class App(ctk.CTk, *_DND_BASE):
         self.ed_xtiles = {}
         self.ed_empty.grid_remove()
         self.ed_body.grid(row=1, column=0, sticky="nsew")
-        bits = [os.path.basename(info["path"]), fmt_clock(info["duration"], False)]
+        self.ed_cues = []
+        proj = self.ed_pending_project if (self.ed_pending_project or {}).get("tok") == self.ed_token else None
+        self.ed_pending_project = None
+        if proj:
+            self._ed_apply_project(proj)
+        self._ed_sync_controls()
+        self._ed_request_frame(0.0)
+        self.after(50, self._ed_timeline_resized)
+        if info["has_video"] and info.get("subs") and not proj:
+            self._ed_load_video_subs(info["subs"][0], auto=True)
+        self.ed_saved_json = self._ed_snapshot_json()
+        self._ed_title()
+
+    def _ed_title(self):
+        bits = []
+        if self.ed_project_path:
+            bits.append("Project: " + os.path.basename(self.ed_project_path))
+        info = self.ed_info
+        bits += [os.path.basename(info["path"]), fmt_clock(info["duration"], False)]
         if info["has_video"]:
             bits += [f"{info['width']}×{info['height']}", f"{info['fps']:.0f} fps"]
         else:
             bits.append("sound only")
         bits.append(fmt_bytes(info["size"]))
         self.ed_sub.configure(text="   ·   ".join(bits))
-        self.ed_cues = []
-        self._ed_sync_controls()
-        self._ed_request_frame(0.0)
-        self.after(50, self._ed_timeline_resized)
-        if info["has_video"] and info.get("subs"):
-            self._ed_load_video_subs(info["subs"][0], auto=True)
+        for b in (self.ed_save_btn, self.ed_frame_btn):
+            b.pack(side="right", padx=(0, 8))
+        self.ed_frame_btn.configure(state="normal" if info["has_video"] else "disabled")
+
+    def ed_save_project(self, ask=False):
+        """Save the edit as a project. Returns True once saved."""
+        if not self.ed:
+            return False
+        path = self.ed_project_path
+        if ask or not path:
+            stem = os.path.splitext(os.path.basename(self.ed_info["path"]))[0]
+            path = filedialog.asksaveasfilename(
+                title="Save the edit as a project", initialdir=os.path.dirname(path or self.ed_info["path"]),
+                initialfile=stem + editor_engine.PROJECT_EXT, defaultextension=editor_engine.PROJECT_EXT,
+                filetypes=[("Editor projects", "*" + editor_engine.PROJECT_EXT)])
+            if not path:
+                return False
+            path = os.path.normpath(path)
+        try:
+            editor_engine.save_project(path, self.ed_info, self.ed)
+        except OSError as ex:
+            self.show_toast(f"Couldn't save the project: {clean_err(ex)}", 5000)
+            return False
+        self.ed_project_path = path
+        self.ed_saved_json = self._ed_snapshot_json()
+        self._ed_title()
+        self.show_toast(f"Project saved  ·  {shorten(os.path.basename(path), 50)}. Open it any time to carry on.")
+        return True
+
+    def ed_save_frame(self):
+        if not self.ed or not self.ed_info["has_video"]:
+            return
+        info, T, tok = self.ed_info, self.ed_t, self.ed_token
+        stem = os.path.splitext(info["path"])[0]
+        m, sec = divmod(T, 60)
+        base = f"{stem} frame {int(m)}m{sec:04.1f}s"
+        out, n = base + ".png", 2
+        while os.path.exists(out):
+            out, n = f"{base} ({n}).png", n + 1
+        edit = __import__("copy").deepcopy(self.ed)
+        self.show_toast("Saving the frame…", 1500)
+
+        def work():
+            err = editor_engine.snapshot(info, edit, T, out)
+            self.events.put(("ed_snap", tok, out, err))
+
+        threading.Thread(target=work, daemon=True).start()
 
     # ---- frames
     def _ed_request_frame(self, t, path=None):
@@ -2912,7 +3111,8 @@ class App(ctk.CTk, *_DND_BASE):
             g["rows"][k] = (y, y + h)
             y += h + int(6 * sf)
         g["add"] = (y, y + int(22 * sf))
-        g["h"] = g["add"][1] + int(4 * sf)
+        g["sb"] = (g["add"][1] + int(2 * sf), g["add"][1] + int(10 * sf))
+        g["h"] = g["sb"][1] + int(4 * sf)
         g["x0"] = g["hw"] + int(6 * sf)
         g["x1"] = max(self.ed_tl.winfo_width() - int(12 * sf), g["x0"] + 10)
         return g
@@ -2923,13 +3123,62 @@ class App(ctk.CTk, *_DND_BASE):
             return self.ed_drag[-1]
         return max(editor_engine.timeline_end(self.ed) * 1.12 + 1.0, 5.0)
 
+    def _ed_span(self):
+        """Seconds visible across the timeline at the current zoom."""
+        return self._ed_view_len() / max(self.ed_zoom, 1.0)
+
+    def _ed_clamp_scroll(self):
+        self.ed_scroll = min(max(self.ed_scroll, 0.0), max(self._ed_view_len() - self._ed_span(), 0.0))
+
     def _ed_x(self, T):
         g = self._ed_geo()
-        return g["x0"] + (g["x1"] - g["x0"]) * T / self._ed_view_len()
+        return g["x0"] + (g["x1"] - g["x0"]) * (T - self.ed_scroll) / self._ed_span()
 
     def _ed_T_at(self, x):
         g = self._ed_geo()
-        return max((x - g["x0"]) / max(g["x1"] - g["x0"], 1), 0) * self._ed_view_len()
+        return max(self.ed_scroll + max(x - g["x0"], 0) / max(g["x1"] - g["x0"], 1) * self._ed_span(), 0.0)
+
+    def ed_zoom_by(self, factor, x=None):
+        """Zoom the timeline (factor 0 = show everything), keeping the time under x (or the playhead) still."""
+        if not self.ed:
+            return
+        g = self._ed_geo()
+        view = self._ed_view_len()
+        zmax = max(view / 1.0, 1.0)  # at most about one second across
+        old = self.ed_zoom
+        self.ed_zoom = 1.0 if factor == 0 else min(max(old * factor, 1.0), zmax)
+        if x is None:
+            xp = self._ed_x(self.ed_t)
+            x = xp if g["x0"] <= xp <= g["x1"] else (g["x0"] + g["x1"]) / 2
+        T = self.ed_scroll + max(x - g["x0"], 0) / max(g["x1"] - g["x0"], 1) * view / old
+        self.ed_scroll = T - max(x - g["x0"], 0) / max(g["x1"] - g["x0"], 1) * self._ed_span()
+        self._ed_clamp_scroll()
+        self.ed_zoom_lbl.configure(text="Fit" if self.ed_zoom <= 1.001 else f"{self.ed_zoom:.0f}×"
+                                   if self.ed_zoom >= 10 else f"{self.ed_zoom:.1f}×")
+        self._ed_draw_timeline()
+
+    def _ed_wheel_zoom(self, e):
+        self.ed_zoom_by(1.25 if e.delta > 0 else 0.8, e.x)
+        return "break"
+
+    def _ed_wheel_scroll(self, e):
+        if not self.ed or self.ed_zoom <= 1.001:
+            return None
+        self.ed_scroll -= (e.delta / 120) * self._ed_span() * 0.15
+        self._ed_clamp_scroll()
+        self._ed_draw_timeline()
+        return "break"
+
+    def _ed_follow(self):
+        """Scroll so the playhead is in view (when zoomed in)."""
+        if self.ed_zoom <= 1.001 or self.ed_drag:
+            return False
+        span = self._ed_span()
+        if self.ed_scroll <= self.ed_t <= self.ed_scroll + span:
+            return False
+        self.ed_scroll = self.ed_t - (span * 0.05 if self.ed_playing else span / 2)
+        self._ed_clamp_scroll()
+        return True
 
     def _ed_timeline_resized(self):
         if not self.ed:
@@ -3053,11 +3302,12 @@ class App(ctk.CTk, *_DND_BASE):
         lane_col = self._ed_color(INPUT)
         font, fsemi = (self.fonts["text"], 9), (self.fonts["semi"], 10)
         # ruler
-        view = self._ed_view_len()
-        step = next(s for s in (0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200)
-                    if (g["x1"] - g["x0"]) * s / view >= 70 * sf)
-        t = 0.0
-        while t <= view:
+        self._ed_clamp_scroll()
+        span = self._ed_span()
+        step = next((s for s in (0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200)
+                     if (g["x1"] - g["x0"]) * s / span >= 70 * sf), 1200)
+        t = -(-self.ed_scroll // step) * step  # first tick inside the view
+        while t <= self.ed_scroll + span:
             x = self._ed_x(t)
             cv.create_line(x, g["rh"] - 6 * sf, x, g["rh"], fill=faint)
             cv.create_text(x + 3 * sf, g["rh"] - 8 * sf, text=fmt_clock(t, step < 1), anchor="sw", fill=faint,
@@ -3086,6 +3336,9 @@ class App(ctk.CTk, *_DND_BASE):
                 fill, ink = self._ed_color(AMBER_SOFT), self._ed_color(AMBER)
                 for a, b, text in getattr(self, "ed_cues", []):
                     xa, xb = self._ed_x(a) + 1, self._ed_x(b) - 1
+                    if xb < g["x0"] or xa > g["x1"]:
+                        continue
+                    xa, xb = max(xa, g["x0"] - 2 * sf), min(xb, g["x1"] + 2 * sf)
                     if xb - xa < 2:
                         xb = xa + 2
                     cv.create_rectangle(xa, y0 + 3 * sf, xb, y1 - 3 * sf, fill=fill, outline=ink, width=1)
@@ -3137,10 +3390,18 @@ class App(ctk.CTk, *_DND_BASE):
         for k, i in order:
             c = E.track(self.ed, k)[i]
             y0, y1 = g["rows"][k]
-            xa = int(self._ed_x(c["at"])) + 1
-            xb = int(self._ed_x(E.clip_end(self.ed, c, k))) - 1
+            end = E.clip_end(self.ed, c, k)
+            lo, hi = self._ed_T_at(g["x0"] - 4 * sf) if self.ed_scroll > 0 else -1.0, self._ed_T_at(g["x1"] + 4 * sf)
+            if end <= lo or c["at"] >= hi:
+                continue
+            va, vb = max(c["at"], lo), min(end, hi)
+            sp = E.clip_speed(self.ed, c, k)
+            part = dict(c, a=c["a"] + (va - c["at"]) * sp, b=c["a"] + (vb - c["at"]) * sp)
+            cut_l, cut_r = va > c["at"], vb < end
+            xa = int(self._ed_x(va)) + (0 if cut_l else 1)
+            xb = int(self._ed_x(vb)) - (0 if cut_r else 1)
             cw = max(xb - xa, 3)
-            img = self._ed_round(self._ed_clip_image(k, c, cw, y1 - y0), int(6 * sf), lane_col)
+            img = self._ed_round(self._ed_clip_image(k, part, cw, y1 - y0), int(6 * sf), lane_col)
             ph = ImageTk.PhotoImage(img)
             self.ed_strip_photos.append(ph)
             cv.create_image(xa, y0, image=ph, anchor="nw")
@@ -3153,9 +3414,27 @@ class App(ctk.CTk, *_DND_BASE):
                                 image=self._ed_icon_photo("speaker_off", int(11 * sf), "#FFFFFF"))
             if self.ed_sel == (k, i):
                 cv.create_rectangle(xa, y0 - 1, xa + cw, y1 + 1, outline=acc, width=max(2, int(2.5 * sf)))
-                for x in (xa, xa + cw):
+                for x in [x for x, cut in ((xa, cut_l), (xa + cw, cut_r)) if not cut]:
                     cv.create_rectangle(x - 4 * sf, y0 - 1, x + 4 * sf, y1 + 1, fill=acc, outline="")
                     cv.create_line(x, (y0 + y1) / 2 - 7 * sf, x, (y0 + y1) / 2 + 7 * sf, fill="#FFFFFF", width=2)
+        # snapping guide while dragging
+        if self.ed_snap is not None and self.ed_drag:
+            xs = self._ed_x(self.ed_snap)
+            if g["x0"] <= xs <= g["x1"]:
+                last = list(g["rows"].values())[-1][1]
+                cv.create_line(xs, g["rh"] - 4, xs, last + 4, fill=self._ed_color(AMBER), width=2, dash=(4, 3))
+        # scrollbar, when zoomed in
+        sy0, sy1 = g["sb"]
+        if self.ed_zoom > 1.001:
+            w = g["x1"] - g["x0"]
+            view = self._ed_view_len()
+            ta = g["x0"] + w * self.ed_scroll / view
+            tb = max(ta + 24 * sf, g["x0"] + w * (self.ed_scroll + self._ed_span()) / view)
+            cv.create_line(g["x0"], (sy0 + sy1) / 2, g["x1"], (sy0 + sy1) / 2, fill=self._ed_color(HOVER),
+                           width=int(sy1 - sy0), capstyle="round")
+            cv.create_line(ta, (sy0 + sy1) / 2, tb, (sy0 + sy1) / 2, fill=self._ed_color(BORDER_STRONG),
+                           width=int(sy1 - sy0), capstyle="round")
+            self.ed_sb_thumb = (ta, tb)
         self._ed_draw_playhead()
 
     def _ed_draw_playhead(self):
@@ -3164,10 +3443,15 @@ class App(ctk.CTk, *_DND_BASE):
         cv.delete("ph")
         if not self.ed:
             return
+        if self._ed_follow():
+            self._ed_draw_timeline()  # draws the playhead again
+            return
         g = self._ed_geo()
         sf, col = g["sf"], self._ed_color(TEXT)
         last = list(g["rows"].values())[-1][1]
         xp = self._ed_x(self.ed_t)
+        if not g["x0"] - 2 <= xp <= g["x1"] + 2:
+            return
         cv.create_line(xp, g["rh"] - 2, xp, last + 2, fill=col, width=2, tags=("ph",))
         cv.create_polygon(xp - 6 * sf, g["rh"] - 9 * sf, xp + 6 * sf, g["rh"] - 9 * sf, xp, g["rh"],
                           fill=col, outline="", tags=("ph",))
@@ -3189,6 +3473,15 @@ class App(ctk.CTk, *_DND_BASE):
         if self.ed_playing:
             self._ed_stop_playback(show_frame=False)
         g = self._ed_geo()
+        self.ed_snap_ph = self.ed_t
+        if self.ed_zoom > 1.001 and g["sb"][0] - 3 <= e.y <= g["sb"][1] + 3 and e.x >= g["x0"]:
+            ta, tb = getattr(self, "ed_sb_thumb", (0, 0))
+            if not ta <= e.x <= tb:  # jump there, then drag
+                self.ed_scroll += (e.x - (ta + tb) / 2) * self._ed_view_len() / max(g["x1"] - g["x0"], 1)
+                self._ed_clamp_scroll()
+                self._ed_draw_timeline()
+            self.ed_drag = ("sb", e.x, self.ed_scroll)
+            return
         row = self._ed_row(e.y)
         if row == "add":
             for kind, xa, xb in getattr(self, "ed_add_links", []):
@@ -3202,7 +3495,7 @@ class App(ctk.CTk, *_DND_BASE):
         if row == "s":
             row = None  # the subtitles lane only moves the playhead
         view = self._ed_view_len()
-        pps = (g["x1"] - g["x0"]) / view
+        pps = (g["x1"] - g["x0"]) / self._ed_span()
         E = editor_engine
         if row and self.ed_sel and self.ed_sel[0] == row and self.ed_sel[1] < len(E.track(self.ed, row)):
             i = self.ed_sel[1]
@@ -3250,6 +3543,13 @@ class App(ctk.CTk, *_DND_BASE):
             return
         kind = self.ed_drag[0]
         E = editor_engine
+        if kind == "sb":
+            g = self._ed_geo()
+            self.ed_scroll = self.ed_drag[2] + (e.x - self.ed_drag[1]) * self._ed_view_len() / max(g["x1"] - g["x0"], 1)
+            self._ed_clamp_scroll()
+            self._ed_draw_timeline()
+            return
+        free = bool(e.state & 0x20000) or bool(e.state & 0x0008)  # hold Alt to place freely
         if kind == "seek":
             self._ed_seek(self._ed_T_at(e.x), light=True)
             return
@@ -3269,7 +3569,19 @@ class App(ctk.CTk, *_DND_BASE):
                 row, i = target, len(E.track(self.ed, target)) - 1
                 self.ed_drag = ("move", row, i, x0, at0, pps, view)
                 self.ed_sel = (row, i)
-            E.track(self.ed, row)[i]["at"] = max(0.0, at0 + (e.x - x0) / pps)
+            c = E.track(self.ed, row)[i]
+            at = max(0.0, at0 + (e.x - x0) / pps)
+            L = E.clip_end(self.ed, c, row) - c["at"]
+            self.ed_snap = None
+            if not free:
+                best = None
+                for p in self._ed_snap_points(row, i):
+                    for d in (p - at, p - (at + L)):
+                        if abs(d) * pps <= 9 * self._ed_geo()["sf"] and (best is None or abs(d) < abs(best[0])):
+                            best = (d, p)
+                if best and at + best[0] >= 0:
+                    at, self.ed_snap = at + best[0], best[1]
+            c["at"] = round(max(0.0, at), 3)
             self._ed_draw_timeline()
             return
         side, row, i, c0, x0, pps, _ = self.ed_drag
@@ -3277,6 +3589,14 @@ class App(ctk.CTk, *_DND_BASE):
         sp = E.clip_speed(self.ed, c, row)
         before, after = E.neighbours(self.ed, i, row)
         dT = (e.x - x0) / pps
+        self.ed_snap = None
+        if not free:
+            edge = c0["at"] if side == "left" else E.clip_end(self.ed, c0, row)
+            best = min(((p - (edge + dT), p) for p in self._ed_snap_points(row, i)), key=lambda q: abs(q[0]),
+                       default=None)
+            if best and abs(best[0]) * pps <= 9 * self._ed_geo()["sf"]:
+                dT += best[0]
+                self.ed_snap = best[1]
         if side == "left":
             dT = min(max(dT, before - c0["at"], -c0["a"] / sp), (c0["b"] - c0["a"] - E.MIN_CLIP) / sp)
             c["a"], c["at"] = round(c0["a"] + dT * sp, 3), round(c0["at"] + dT, 3)
@@ -3291,9 +3611,23 @@ class App(ctk.CTk, *_DND_BASE):
         self._ed_update_info()
         self._ed_draw_timeline()
 
+    def _ed_snap_points(self, row, i):
+        """Times a dragged clip or edge clicks to: the start, the playhead and every other clip's ends."""
+        E = editor_engine
+        pts = {0.0, round(getattr(self, "ed_snap_ph", self.ed_t), 3)}
+        for k in E.track_keys(self.ed):
+            for j, c in enumerate(E.track(self.ed, k)):
+                if (k, j) != (row, i):
+                    pts.add(c["at"])
+                    pts.add(E.clip_end(self.ed, c, k))
+        return pts
+
     def _ed_tl_release(self, e):
         drag = self.ed_drag
         self.ed_drag = None
+        self.ed_snap = None
+        if drag and drag[0] == "sb":
+            return
         if drag and self.ed:
             if drag[0] == "move":
                 row = drag[1]
@@ -3729,6 +4063,7 @@ class App(ctk.CTk, *_DND_BASE):
             self._ed_stop_playback(show_frame=False)
         self.ed_undo.append(copy.deepcopy(self.ed))
         del self.ed_undo[:-100]
+        self.ed_redo = []
 
     def ed_undo_last(self):
         if not self.ed:
@@ -3736,7 +4071,23 @@ class App(ctk.CTk, *_DND_BASE):
         if not self.ed_undo:
             self.show_toast("Nothing to undo")
             return
+        self.ed_redo.append(self.ed)
         self.ed = self.ed_undo.pop()
+        self._ed_after_history()
+
+    def ed_redo_last(self):
+        if not self.ed:
+            return
+        if not self.ed_redo:
+            self.show_toast("Nothing to redo")
+            return
+        if self.ed_playing:
+            self._ed_stop_playback(show_frame=False)
+        self.ed_undo.append(self.ed)
+        self.ed = self.ed_redo.pop()
+        self._ed_after_history()
+
+    def _ed_after_history(self):
         self.ed_last_push = (None, 0.0)
         if self.ed_sel and self.ed_sel[1] >= len(editor_engine.track(self.ed, self.ed_sel[0])):
             self.ed_sel = None
@@ -3870,7 +4221,7 @@ class App(ctk.CTk, *_DND_BASE):
             c = E.track(e, sel[0])[sel[1]]
             kind = f"{self._ed_track_name(sel[0])}, clip"
             self.ed_cuts.configure(text=f"{kind} {sel[1] + 1} selected   ·   "
-                                        f"{fmt_clock(E.clip_len(e, c, sel[0]))}   ·   drag to move, Delete removes it")
+                                        f"{fmt_clock(E.clip_len(e, c, sel[0]))} long")
         else:
             self.ed_cuts.configure(text="")
         out = editor_engine.output_duration(e)
@@ -4060,6 +4411,12 @@ class App(ctk.CTk, *_DND_BASE):
                 self._ed_seek(self.ed_t)
 
     def ed_export(self):
+        before = len(self.jobs)
+        self._ed_export()
+        if len(self.jobs) > before:  # exported: closing won't ask to save
+            self.ed_saved_json = self._ed_snapshot_json()
+
+    def _ed_export(self):
         if not self.ed:
             return
         p = editor_engine.problem(self.ed_info, self.ed)
@@ -4426,6 +4783,11 @@ class App(ctk.CTk, *_DND_BASE):
                         self._ed_video_added(*ev[2:])
                     elif kind == "ed_subs" and self.ed:
                         self._ed_subs_added(*ev[2:])
+                    elif kind == "ed_snap":
+                        if ev[3]:
+                            self.show_toast(f"Couldn't save the frame: {ev[3]}", 5000)
+                        else:
+                            self.show_toast(f"Frame saved  ·  {shorten(os.path.basename(ev[2]), 60)}", 4000)
                 elif kind == "job_thumb":
                     job, img = ev[1], ev[2]
                     if job.widgets and job.widgets["thumb"].winfo_exists():
@@ -4484,6 +4846,8 @@ class App(ctk.CTk, *_DND_BASE):
             self.after(120, self.poll)
 
     def on_close(self):
+        if not self._ed_may_discard("quit"):
+            return
         pending = [j for j in self.jobs if j.active or j.status in ("queued", "paused")]
         exports = [j for j in pending if isinstance(j, ExportJob)]
         unfinished = [j for j in pending if not isinstance(j, ExportJob)]

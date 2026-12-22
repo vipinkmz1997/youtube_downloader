@@ -761,7 +761,7 @@ def build_command(info, edit, out, preview=None, box=(960, 640)):
 
     fmt = {"video": "PREVIEW_V", "audio": "PREVIEW_A"}.get(preview, edit["format"])
     want_v = fmt not in ("MP3", "PREVIEW_A") and info["has_video"]
-    allow_a = fmt not in ("GIF", "PREVIEW_V")
+    allow_a = fmt not in ("GIF", "PREVIEW_V", "PNG")
     W, H = info["width"] // 2 * 2 or 2, info["height"] // 2 * 2 or 2
     fps = f"{info['fps']:.3f}"
     sp = edit["speed"]
@@ -869,7 +869,7 @@ def build_command(info, edit, out, preview=None, box=(960, 640)):
             vf.append(f"scale={tw}:{th}:flags=lanczos")
             if burn:
                 vf.append(_burn_filter(_srt_file(cues), edit["subs"].get("size")))
-            vf.append("format=yuv420p")
+            vf.append("format=rgb24" if fmt == "PNG" else "format=yuv420p")
             g.append(f"{base}{','.join(vf)}[vout]")
         maps += ["-map", "[vout]"]
     if want_a:
@@ -900,6 +900,8 @@ def build_command(info, edit, out, preview=None, box=(960, 640)):
         return cmd + ["-f", "rawvideo", "-"], out_dur
     if fmt == "PREVIEW_A":
         return cmd + ["-c:a", "pcm_s16le", "-f", "nut", "-"], out_dur
+    if fmt == "PNG":
+        return cmd + ["-frames:v", "1", "-update", "1", out], out_dur
     if fmt == "MP4":
         cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]
         if want_a:
@@ -918,6 +920,73 @@ def build_command(info, edit, out, preview=None, box=(960, 640)):
 
 
 PREVIEW_FPS = 25
+
+
+def snapshot(info, edit, T, out):
+    """Save the picture at timeline time T as a full-size PNG, exactly as the export would show it
+    (crop, rotation, look, higher video tracks and burned-in subtitles). Returns an error text or None."""
+    e = from_time(edit, T)
+    e.update(format="PNG", quality="Same as original")
+    cmd, _ = build_command(info, e, out)
+    try:
+        r = subprocess.run(cmd, capture_output=True, creationflags=NO_WINDOW, timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as ex:
+        return str(ex)
+    if r.returncode or not os.path.exists(out):
+        return (r.stderr.decode("utf-8", "replace").strip().splitlines() or ["ffmpeg failed"])[-1]
+    return None
+
+
+# ------------------------------------------------------------------ projects
+PROJECT_EXT = ".ytedit"
+
+
+def save_project(path, info, edit):
+    """Write the edit to a small text file that points at the media it uses (the media isn't copied)."""
+    import json
+    data = {"app": "YT Downloader editor", "version": 1, "media": info["path"], "edit": edit}
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, path)
+
+
+def read_project(path):
+    """(media path, edit) from a project file. Raises ValueError with a readable reason."""
+    import json
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError) as ex:
+        raise ValueError("That project file can't be read.") from ex
+    if not isinstance(data, dict) or "media" not in data or not isinstance(data.get("edit"), dict):
+        raise ValueError("That isn't an editor project file.")
+    edit = data["edit"]
+    for key, val in new_edit({"duration": 1.0, "has_video": True}).items():
+        edit.setdefault(key, val)  # projects saved by older versions
+    return data["media"], edit
+
+
+def project_files(edit, info):
+    """Every other media file the edit uses: {path: "video" or "sound"}."""
+    out = {}
+    for k in track_keys(edit):
+        for c in track(edit, k):
+            p = c.get("path")
+            if p and p != info["path"]:
+                out.setdefault(p, "video" if k[0] == "v" else "sound")
+    return out
+
+
+def drop_missing(edit, missing):
+    """Remove clips whose file is gone. Returns how many were removed."""
+    n = 0
+    for k in track_keys(edit):
+        clips = track(edit, k)
+        keep = [c for c in clips if c.get("path") not in missing]
+        n += len(clips) - len(keep)
+        clips[:] = keep
+    return n
 
 
 def preview_size(info, edit, box):

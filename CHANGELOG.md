@@ -15,6 +15,16 @@
   after it). Drag a selected clip's edges to trim it
 - **Add audio** (the + on the audio track): music or any sound file, with its waveform. Move, trim, split and
   delete it like a video clip, with its own volume
+- **Save and reopen projects:** Save project (Ctrl+S) writes your edit to a small `.ytedit` file next to the video;
+  open it later (Open, Ctrl+O, or drag it in) to carry on exactly where you left off. The app asks before closing
+  or opening another file when the edit has unsaved changes
+- **Timeline zoom:** zoom buttons, the + and − keys, or Ctrl + mouse wheel at the pointer; the wheel or the
+  scrollbar moves along, and the view follows the playhead while playing
+- **Snapping:** dragged clips and trimmed edges click to the start, the playhead and other clips' ends, with a
+  guide line; hold Alt to place freely
+- **Redo** (Ctrl+Y or Ctrl+Shift+Z) next to Undo
+- **Save frame:** saves the picture at the playhead as a full-size PNG next to the original, exactly as the
+  export would show it (crop, look, video tracks on top, burned-in subtitles)
 - **Instant exports with a subtitle track:** when nothing else changes the picture, the video and sound are
   copied as they are and only the subtitle track is added, so even a 2 GB file saves in seconds at full quality.
   The panel says when burning in will be slow and when Subtitle track would be instant
