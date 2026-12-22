@@ -1,4 +1,6 @@
-# YouTube Downloader
+<p align="center"><img src="assets/icon.png" width="96" alt=""></p>
+
+# YT Downloader
 
 A modern desktop app for Windows that downloads YouTube videos, Shorts, music and playlists, plus videos from about 1,600 other websites.
 It's built with Python, [CustomTkinter](https://github.com/TomSchimansky/CustomTkinter) for the
@@ -74,21 +76,34 @@ and many news, sports and education sites. Full list:
 
 ## Installation
 
-```powershell
-git clone https://github.com/vipinkmz1997/youtube_downloader.git
-cd youtube_downloader
-python -m pip install -U -r requirements.txt
-```
+1. Get the files: click **Code → Download ZIP** on GitHub and unzip it, or:
+   ```powershell
+   git clone https://github.com/vipinkmz1997/youtube_downloader.git
+   ```
+2. Double-click **`Install.bat`**.
 
-(Or click **Code → Download ZIP** on GitHub and unzip it anywhere.)
+That's it. Setup installs the Python packages the app needs and copies the app to
+`%LOCALAPPDATA%\Programs\YT Downloader`. It also adds:
+- a **YT Downloader** shortcut, with the app's icon, on your Desktop and in the Start menu;
+- an entry in **Settings → Apps → Installed apps**, where you can uninstall it.
 
-## Running it
+It's installed for your Windows account only, so it needs no administrator rights. After it finishes,
+you can delete the downloaded folder if you like. To install a newer version, download it again and
+run `Install.bat` again. Your settings and history are kept.
 
-- **Easiest:** double-click **`YouTube Downloader.bat`**. The first time, it installs any missing packages, then opens the app without a console window.
-- **From a terminal:**
-  ```powershell
-  python yt_downloader.py
-  ```
+**Uninstall:** go to Settings → Apps → Installed apps → YT Downloader → **Uninstall**. Your
+downloaded videos are never deleted, and it asks before removing your settings and history.
+
+### Why a shortcut and not an .exe?
+
+Windows 11's **Smart App Control** blocks any unsigned `.exe` it doesn't recognise, and there's no
+way to make an exception for one app. A home-made `.exe` would only run with a paid code-signing
+certificate, or with that protection turned off. Instead, the shortcut starts the app with Python's
+own `pythonw.exe`, which is signed and allowed to run, and opens no console window. The app
+still gets its own icon in the title bar and on the taskbar.
+
+**For developers:** `scripts\run_from_source.bat` runs the app straight from `src\` without
+installing it, or run `python src\yt_downloader.py`.
 
 ## How to use it
 
@@ -125,11 +140,8 @@ Limits:
 | What | Where |
 |---|---|
 | Downloads | The folder you choose (default `%USERPROFILE%\Downloads\YouTube`). Playlists go in their own subfolder |
-| Settings | `data/settings.json` in the app folder |
-| History | `data/history.json` |
-| Unfinished downloads | `data/unfinished.json` |
-
-The `data/` folder is personal and is not committed to git.
+| Settings, history, unfinished downloads | `%LOCALAPPDATA%\YT Downloader\` (`settings.json`, `history.json`, `unfinished.json`) |
+| The app itself | `%LOCALAPPDATA%\Programs\YT Downloader\` |
 
 ## Troubleshooting
 
@@ -138,13 +150,18 @@ The `data/` folder is personal and is not committed to git.
 | Downloads suddenly fail ("Sign in to confirm…", "HTTP Error 403", "unable to extract") | YouTube changed something. Click **Settings → Update yt-dlp**, or run `python -m pip install -U yt-dlp`, then restart the app |
 | "ffmpeg missing" in the sidebar, quality stuck at 720p, no MP3 | Install ffmpeg (see Requirements) and restart the app |
 | Age-restricted or members-only video won't download | Settings → **Use cookies from** your browser (sign in to YouTube there first, then close that browser) |
-| Double-clicking the `.bat` does nothing | Make sure Python is installed and on PATH. Run `python yt_downloader.py` in a terminal to see the error |
+| `Install.bat` says Python was not found | Install Python from python.org and tick **"Add python.exe to PATH"**, then run `Install.bat` again |
+| The shortcut does nothing | Run `python "%LOCALAPPDATA%\Programs\YT Downloader\src\yt_downloader.py"` in a terminal to see the error |
 | "Missing packages" message | Run `python -m pip install -U -r requirements.txt` |
 
 ## Project files
 
-| File | Purpose |
+| Path | Purpose |
 |---|---|
-| `yt_downloader.py` | The whole app (interface, queue, downloads) |
-| `YouTube Downloader.bat` | Double-click launcher. Installs packages if needed |
+| `Install.bat` | One-click setup: packages, app files, shortcuts and the Settings → Apps entry |
+| `src/yt_downloader.py` | The whole app (interface, queue, downloads) |
+| `assets/` | The app icon (`icon.ico` for Windows, `icon.png`) |
+| `scripts/register.ps1` | Creates the shortcuts and the Settings → Apps entry (used by `Install.bat`) |
+| `scripts/uninstall.bat` | Copied into the install folder as `Uninstall.bat` |
+| `scripts/run_from_source.bat` | Runs the app from `src/` without installing (for development) |
 | `requirements.txt` | Python packages: yt-dlp, customtkinter, pillow |

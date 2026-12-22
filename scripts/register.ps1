@@ -1,0 +1,38 @@
+# Creates the app's shortcuts and lists it under Settings > Apps. Called by Install.bat.
+# Per-user only: no administrator rights needed.
+#
+# The shortcuts start the app with Windows' signed pythonw.exe (no console window) rather than
+# a home-made .exe, so Smart App Control lets it run.
+param([Parameter(Mandatory = $true)][string]$InstallDir)
+$ErrorActionPreference = 'Stop'
+
+$pythonw = (& python -c "import os, sys; print(os.path.join(os.path.dirname(sys.executable), 'pythonw.exe'))").Trim()
+if (-not (Test-Path $pythonw)) { throw "pythonw.exe not found next to python.exe" }
+$script = Join-Path $InstallDir 'src\yt_downloader.py'
+$icon = Join-Path $InstallDir 'assets\icon.ico'
+
+$shell = New-Object -ComObject WScript.Shell
+$folders = @($InstallDir, [Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))
+foreach ($folder in $folders) {
+    $link = $shell.CreateShortcut((Join-Path $folder 'YT Downloader.lnk'))
+    $link.TargetPath = $pythonw
+    $link.Arguments = "`"$script`""
+    $link.WorkingDirectory = $InstallDir
+    $link.IconLocation = "$icon,0"
+    $link.Description = 'Download videos and audio'
+    $link.Save()
+}
+
+$key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\YTDownloader'
+New-Item -Path $key -Force | Out-Null
+$values = @{
+    DisplayName     = 'YT Downloader'
+    DisplayIcon     = $icon
+    DisplayVersion  = (Get-Date -Format 'yyyy.MM.dd')
+    Publisher       = 'YT Downloader'
+    InstallLocation = $InstallDir
+    UninstallString = "`"$(Join-Path $InstallDir 'Uninstall.bat')`""
+}
+foreach ($name in $values.Keys) { Set-ItemProperty -Path $key -Name $name -Value $values[$name] }
+Set-ItemProperty -Path $key -Name NoModify -Value 1 -Type DWord
+Set-ItemProperty -Path $key -Name NoRepair -Value 1 -Type DWord

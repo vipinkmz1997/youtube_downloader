@@ -26,6 +26,12 @@ import webbrowser
 from datetime import datetime
 from tkinter import filedialog, messagebox
 
+# ------------------------------------------------------------------- paths
+PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # folder holding src/ and assets/
+ICON_FILE = os.path.join(PROJECT_DIR, "assets", "icon.ico")
+# settings, history and unfinished downloads live in the user's profile, not next to the app
+DATA_DIR = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "YT Downloader")
+
 try:
     import customtkinter as ctk
     from PIL import Image, ImageDraw
@@ -48,12 +54,20 @@ except ImportError:
     pass
 
 # ----------------------------------------------------------------- constants
-APP_DIR = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR = os.path.join(APP_DIR, "data")
 SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
 HISTORY_FILE = os.path.join(DATA_DIR, "history.json")
 QUEUE_FILE = os.path.join(DATA_DIR, "unfinished.json")
 HAS_FFMPEG = shutil.which("ffmpeg") is not None
+
+
+def _migrate_old_data():
+    old = os.path.join(PROJECT_DIR, "data")
+    if not os.path.isdir(old) or os.path.exists(SETTINGS_FILE):
+        return
+    os.makedirs(DATA_DIR, exist_ok=True)
+    for name in ("settings.json", "history.json", "unfinished.json"):
+        if os.path.isfile(os.path.join(old, name)):
+            shutil.copy2(os.path.join(old, name), os.path.join(DATA_DIR, name))
 try:  # number of websites yt-dlp can download from (excluding the generic fallback)
     SITE_COUNT = sum(1 for ie in yt_dlp.extractor.gen_extractor_classes()
                      if ie.ie_key() != "Generic" and getattr(ie, "_WORKING", True))
@@ -340,16 +354,34 @@ def _hex_rgba(c):
     return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4)) + (255,)
 
 
-def make_logo(px):
-    S = 4 * px
+def make_logo(px, scale=2):
+    """App logo: white download arrow on an indigo gradient tile. Returned at px*scale pixels."""
+    S = 4 * px * scale // 2
+    top, bottom = (124, 116, 255), (79, 70, 229)
+    grad = Image.new("RGBA", (1, S))
+    for y in range(S):
+        t = y / max(1, S - 1)
+        grad.putpixel((0, y), tuple(int(a + (b - a) * t) for a, b in zip(top, bottom)) + (255,))
+    grad = grad.resize((S, S))
+    mask = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, S - 1, S - 1), radius=S * 0.24, fill=255)
     img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    d.rounded_rectangle((0, 0, S, S), radius=S * 0.24, fill=(31, 106, 165, 255))
-    img = img.resize((px * 2, px * 2), Image.LANCZOS)
-    arrow = _draw_icon("download", (255, 255, 255, 255), int(px * 0.6))
-    off = (img.width - arrow.width) // 2
+    img.paste(grad, (0, 0), mask)
+    out = px * scale
+    img = img.resize((out, out), Image.LANCZOS)
+    ratio = 0.74 if px * scale <= 24 else 0.66 if px * scale <= 48 else 0.6  # bolder when tiny
+    arrow = _draw_icon("download", (255, 255, 255, 255), max(1, round(px * ratio * scale / 2)))
+    off = (out - arrow.width) // 2
     img.alpha_composite(arrow, (off, off))
     return img
+
+
+def build_icon_file(path):
+    """Write a multi-size Windows .ico with each size drawn separately so small sizes stay crisp."""
+    sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
+    imgs = [make_logo(s, scale=1) for s in sizes]
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    imgs[-1].save(path, format="ICO", sizes=[(s, s) for s in sizes], append_images=imgs[:-1])
 
 
 # ----------------------------------------------------------------------- job
@@ -681,6 +713,7 @@ class App(ctk.CTk):
             ctk.set_default_color_theme("blue")
         super().__init__()
         self.title("YT Downloader")
+        self._set_icon(self)
         self.geometry("1280x840")
         self.minsize(1120, 740)
 
@@ -1543,9 +1576,21 @@ class App(ctk.CTk):
         self.show_toast(f"Added {len(jobs)} item{'s' if len(jobs) != 1 else ''} to the queue")
         self.show_page("queue")
 
+    @staticmethod
+    def _set_icon(win, delay=0):
+        """Use our icon in the title bar and taskbar (CTkToplevel resets it after ~200 ms)."""
+        if os.path.isfile(ICON_FILE):
+            def apply():
+                try:
+                    win.iconbitmap(ICON_FILE)
+                except tk.TclError:
+                    pass
+            win.after(delay, apply) if delay else apply()
+
     def _dialog(self, title, subtitle, size):
         top = ctk.CTkToplevel(self)
         top.title(title)
+        self._set_icon(top, delay=260)
         top.geometry(size)
         top.transient(self)
         top.after(150, top.lift)
@@ -2308,5 +2353,16 @@ class App(ctk.CTk):
             self.show_toast(f"{len(restored)} unfinished download(s) restored. See Queue.", 5000)
 
 
-if __name__ == "__main__":
+def main():
+    if sys.platform == "win32":
+        try:  # own taskbar button and icon instead of Python's
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("YTDownloader.App")
+        except Exception:
+            pass
+    _migrate_old_data()
     App().mainloop()
+
+
+if __name__ == "__main__":
+    main()
