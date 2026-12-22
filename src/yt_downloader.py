@@ -9,6 +9,8 @@ parallel downloads, history, clipboard detection, batch links, themes and more.
 Only download videos you own or have permission to download.
 """
 
+__version__ = "1.0.0"
+
 import io
 import json
 import os
@@ -102,6 +104,7 @@ try:  # number of websites yt-dlp can download from (excluding the generic fallb
                      if ie.ie_key() != "Generic" and getattr(ie, "_WORKING", True))
 except Exception:
     SITE_COUNT = 1800
+PROJECT_URL = "https://github.com/vipinkmz1997/youtube_downloader"
 SUPPORTED_LIST_URL = "https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md"
 
 DEFAULT_SETTINGS = {
@@ -2243,6 +2246,8 @@ class App(ctk.CTk):
         finish(c)
 
         c = section("About & maintenance", "Keep the download engine up to date.")
+        row(c, f"YT Downloader {__version__}", "github.com/vipinkmz1997/youtube_downloader",
+            lambda m: self.ghost(m, "Project page", lambda: webbrowser.open(PROJECT_URL), "link", height=36))
         self.update_btn, self.update_label = row(
             c, f"yt-dlp {yt_dlp.version.__version__}",
             "Update when downloads start failing. Websites change often.",

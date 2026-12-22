@@ -2,6 +2,8 @@
 
 # YT Downloader
 
+**Version 1.0.0.** See [CHANGELOG.md](CHANGELOG.md) for what's in each version.
+
 A modern desktop app for Windows that downloads YouTube videos, Shorts, music and playlists, plus videos from about 1,600 other websites.
 It's built with Python, [CustomTkinter](https://github.com/TomSchimansky/CustomTkinter) for the
 interface and [yt-dlp](https://github.com/yt-dlp/yt-dlp) for downloading.
@@ -204,4 +206,5 @@ Limits:
 | `scripts/register.ps1` | Creates the shortcuts and the Settings → Apps entry (used by `Install.bat`) |
 | `scripts/uninstall.bat` | Copied into the install folder as `Uninstall.bat` |
 | `scripts/run_from_source.bat` | Runs the app from `src/` without installing (for development) |
+| `CHANGELOG.md` | What changed in each version |
 | `requirements.txt` | Python packages: yt-dlp, customtkinter, pillow |

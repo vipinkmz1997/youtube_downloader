@@ -31,12 +31,15 @@ $links = $folders | ForEach-Object { Join-Path $_ 'YT Downloader.lnk' }
 & $Python (Join-Path $PSScriptRoot 'set_app_id.py') @links
 if ($LASTEXITCODE -ne 0) { throw 'Could not set the app ID on the shortcuts' }
 
+# Version shown in Settings > Apps, read from the app's  __version__ = "x.y.z"  line
+$version = (Select-String -Path $script -Pattern '^__version__ = "(.+)"').Matches[0].Groups[1].Value
+
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\YTDownloader'
 New-Item -Path $key -Force | Out-Null
 $values = @{
     DisplayName     = 'YT Downloader'
     DisplayIcon     = $icon
-    DisplayVersion  = (Get-Date -Format 'yyyy.MM.dd')
+    DisplayVersion  = $version
     Publisher       = 'YT Downloader'
     InstallLocation = $InstallDir
     UninstallString = "`"$(Join-Path $InstallDir 'Uninstall.bat')`""
