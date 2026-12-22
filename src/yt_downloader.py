@@ -3,13 +3,14 @@ YouTube Downloader — a modern desktop app built on yt-dlp + CustomTkinter.
 
 Features: link preview with thumbnail, real quality list with size estimates,
 playlist picker, audio extraction (MP3/M4A/OPUS/FLAC/WAV), subtitles,
+a video editor (trim, cut, crop, rotate, speed, sound, look, export),
 thumbnail + metadata embedding, SponsorBlock, trimming, a download queue with
 parallel downloads, history, clipboard detection, batch links, themes and more.
 
 Only download videos you own or have permission to download.
 """
 
-__version__ = "1.0.0"
+__version__ = "2.0.0"
 
 import io
 import json
@@ -36,7 +37,7 @@ DATA_DIR = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"
 
 try:
     import customtkinter as ctk
-    from PIL import Image, ImageDraw
+    from PIL import Image, ImageDraw, ImageTk
     import yt_dlp
     from yt_dlp.utils import download_range_func, parse_duration, sanitize_filename
 except ImportError as exc:  # friendly message when launched by double-click
@@ -89,6 +90,7 @@ def _locate_ffmpeg():
 
 
 HAS_FFMPEG = _locate_ffmpeg()
+import editor_engine  # noqa: E402  (needs ffmpeg on PATH, set just above)
 
 
 def _migrate_old_data():
@@ -190,6 +192,7 @@ AMBER = ("#B54708", "#FDB022")
 AMBER_SOFT = ("#FEF3E2", "#2A2010")
 TOAST_BG = ("#14161B", "#F4F5F7")
 TOAST_FG = ("#FFFFFF", "#0E1116")
+PREVIEW_BG = "#0B0D11"
 
 
 # ------------------------------------------------------------------- helpers
@@ -226,6 +229,17 @@ def fmt_duration(s):
     h, rem = divmod(s, 3600)
     m, s = divmod(rem, 60)
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def fmt_clock(s, tenths=True):
+    """0:07.5 / 1:02:03.4 style time for the editor."""
+    s = max(float(s or 0), 0.0)
+    if not tenths:
+        s = round(s)
+    h, rem = divmod(s, 3600)
+    m, sec = divmod(rem, 60)
+    secs = f"{sec:04.1f}" if tenths else f"{int(sec):02d}"
+    return f"{int(h)}:{int(m):02d}:{secs}" if h else f"{int(m)}:{secs}"
 
 
 def fmt_date(d):
@@ -375,6 +389,29 @@ def _draw_icon(name, rgba, px):
         line([(36, 20), (80, 12)], 11)
         d.ellipse(P((14, 60), (40, 84)), fill=255)
         d.ellipse(P((58, 52), (84, 76)), fill=255)
+    elif name == "scissors":
+        d.ellipse(P((8, 62), (38, 92)), outline=255, width=int(9 * k))
+        d.ellipse(P((62, 62), (92, 92)), outline=255, width=int(9 * k))
+        line([(32, 66), (78, 8)], 9)
+        line([(68, 66), (22, 8)], 9)
+    elif name == "split":
+        line([(50, 8), (50, 92)], 9)
+        d.polygon(P((38, 34), (38, 66), (14, 50)), fill=255)
+        d.polygon(P((62, 34), (62, 66), (86, 50)), fill=255)
+    elif name == "undo":
+        d.arc(P((22, 26), (90, 94)), start=200, end=450, fill=255, width=int(10 * k))
+        d.polygon(P((6, 44), (40, 24), (40, 64)), fill=255)
+    elif name == "rotate":
+        d.arc(P((12, 16), (84, 88)), start=120, end=400, fill=255, width=int(10 * k))
+        d.polygon(P((62, 4), (94, 26), (60, 44)), fill=255)
+    elif name == "flip":
+        line([(50, 6), (50, 94)], 6)
+        d.polygon(P((40, 20), (40, 80), (6, 80)), fill=255)
+        d.polygon(P((60, 20), (60, 80), (94, 80)), outline=255, width=int(7 * k))
+    elif name == "chev_left":
+        line([(64, 14), (30, 50), (64, 86)], 12)
+    elif name == "chev_right":
+        line([(36, 14), (70, 50), (36, 86)], 12)
     mask = mask.resize((px * 2, px * 2), Image.LANCZOS)
     img = Image.new("RGBA", mask.size, rgba)
     img.putalpha(mask)
@@ -481,6 +518,27 @@ class Job:
         if c.get("sponsorblock"):
             s += " · no sponsors"
         return s
+
+
+class ExportJob(Job):
+    """An editor export. It runs in the queue like a download, but isn't kept between sessions."""
+
+    def __init__(self, info, edit, out):
+        super().__init__("", os.path.basename(out), {"kind": "Edit", "folder": os.path.dirname(out)})
+        self.info, self.edit, self.out = info, edit, out
+        self.detail = "Waiting to export"
+
+    def summary(self):
+        e = self.edit
+        bits = [f"Edit · {e['format']}"]
+        if e["format"] != "MP3" and e["quality"] not in ("Same as original",):
+            bits.append(e["quality"].split(" (")[0])
+        if e["aspect"] != "Original":
+            bits.append(f"crop {e['aspect']}")
+        if e["speed"] != 1.0:
+            bits.append(f"{e['speed']:g}×")
+        bits.append(fmt_clock(editor_engine.output_duration(e), False))
+        return " · ".join(bits)
 
 
 def build_opts(job, settings, progress_hook, pp_hook):
@@ -591,6 +649,8 @@ def write_theme(body_font):
                               button_hover_color=L(HOVER), text_color=L(TEXT), text_color_disabled=L(FAINT))
     t["CTkComboBox"].update(corner_radius=10, border_width=1, fg_color=L(INPUT), border_color=L(INPUT_BORDER),
                             button_color=L(INPUT_BORDER), button_hover_color=L(BORDER_STRONG), text_color=L(TEXT))
+    t["CTkSlider"].update(fg_color=L(TRACK), progress_color=L(ACCENT), button_color=L(ACCENT),
+                          button_hover_color=L(ACCENT_HOVER))
     t["CTkScrollbar"].update(button_color=L(SCROLL), button_hover_color=L(FAINT))
     t["CTkSegmentedButton"].update(corner_radius=10, border_width=3, fg_color=L(INPUT), selected_color=L(SEG_SEL),
                                    selected_hover_color=L(SEG_SEL), unselected_color=L(INPUT),
@@ -799,6 +859,7 @@ class App(ctk.CTk):
         for name, builder in (("download", self._build_download_page),
                               ("queue", self._build_queue_page),
                               ("history", self._build_history_page),
+                              ("editor", self._build_editor_page),
                               ("settings", self._build_settings_page)):
             frame = ctk.CTkFrame(container, fg_color=BG, corner_radius=0)
             frame.grid(row=0, column=0, sticky="nsew")
@@ -1106,7 +1167,8 @@ class App(ctk.CTk):
         self.caption(sb, "Menu").pack(anchor="w", padx=26, pady=(0, 8))
         self.nav = {}
         for key, label, ic in (("download", "Download", "download"), ("queue", "Queue", "queue"),
-                               ("history", "History", "history"), ("settings", "Settings", "settings")):
+                               ("history", "History", "history"), ("editor", "Editor", "scissors"),
+                               ("settings", "Settings", "settings")):
             item = NavItem(sb, self, label, ic, lambda k=key: self.show_page(k))
             item.pack(fill="x", padx=14, pady=2)
             self.nav[key] = item
@@ -1759,7 +1821,7 @@ class App(ctk.CTk):
         self.queue_list = ctk.CTkScrollableFrame(page, fg_color="transparent")
         self.queue_list.grid(row=1, column=0, sticky="nsew")
         self.queue_empty = self.empty_state(self.queue_list, "queue", "Your queue is empty",
-                                            "Downloads you start will appear here.")
+                                            "Downloads and exports you start will appear here.")
         self._refresh_queue_empty()
 
     def _refresh_queue_empty(self):
@@ -1780,7 +1842,7 @@ class App(ctk.CTk):
         card = self.card(self.queue_list, corner_radius=14)
         card.pack(fill="x", pady=(0, 10), padx=(0, 8))
         card.grid_columnconfigure(1, weight=1)
-        icon_name = "music" if job.choices.get("kind") == "Audio" else "video"
+        icon_name = {"Audio": "music", "Edit": "scissors"}.get(job.choices.get("kind"), "video")
         thumb = ctk.CTkLabel(card, text="", image=self.placeholder(128, 72, icon_name))
         thumb.grid(row=0, column=0, rowspan=4, padx=(14, 16), pady=14, sticky="nw")
         top = ctk.CTkFrame(card, fg_color="transparent")
@@ -1828,6 +1890,8 @@ class App(ctk.CTk):
             return
         w["title"].configure(text=shorten(job.title, 78))
         text, bg, fg = STATUS_STYLE[job.status]
+        if isinstance(job, ExportJob) and job.status == "processing":
+            text = "EXPORTING"
         w["pill"].configure(text=text, fg_color=bg, text_color=fg)
         if job.status in ("queued", "error", "cancelled"):
             w["bar"].grid_remove()
@@ -1863,6 +1927,8 @@ class App(ctk.CTk):
                 btn("Cancel", lambda: self.cancel_job(job), "close", "danger")
             elif job.status == "done":
                 btn("Open", lambda: open_path(job.filepath) if job.filepath else None, "play", "soft")
+                if job.filepath and editor_engine.available():
+                    btn("Edit", lambda: self.ed_load(job.filepath), "scissors")
                 btn("Show in folder", lambda: reveal(job.filepath or os.path.join(job.choices["folder"], "x")),
                     "folder")
                 btn("Remove", lambda: self.remove_job(job), "close")
@@ -1933,6 +1999,11 @@ class App(ctk.CTk):
 
     # ----------------------------------------------------------- job worker
     def _start_job(self, job):
+        if isinstance(job, ExportJob):
+            job.status, job.phase, job.progress, job.detail = "processing", "Exporting", 0.0, "Starting the export…"
+            job.dirty = True
+            threading.Thread(target=self._run_export, args=(job,), daemon=True).start()
+            return
         job.status, job.phase, job.detail = "downloading", "Starting", "Connecting…"
         job.dirty = True
         settings = dict(self.settings)
@@ -2005,6 +2076,8 @@ class App(ctk.CTk):
         self.events.put(("job_done", job))
 
     def _on_job_done(self, job):
+        if isinstance(job, ExportJob):
+            self.ed_reserved.discard(job.out)
         if job.status == "done":
             size = os.path.getsize(job.filepath) if job.filepath and os.path.exists(job.filepath) else 0
             self.history.insert(0, {"title": job.title, "url": job.url, "path": job.filepath,
@@ -2018,7 +2091,8 @@ class App(ctk.CTk):
             self.history_dirty = True
             if self.current_page == "history":
                 self.render_history()
-            self.show_toast(f"Downloaded  ·  {shorten(job.title, 50)}")
+            verb = "Exported" if isinstance(job, ExportJob) else "Downloaded"
+            self.show_toast(f"{verb}  ·  {shorten(job.title, 50)}")
         elif job.status == "error":
             self.show_toast(f"Failed  ·  {shorten(job.title, 50)}")
         if job.status in ("done", "error") and not any(j.active or j.status == "queued" for j in self.jobs):
@@ -2026,6 +2100,737 @@ class App(ctk.CTk):
                 self.bell()
             if self.openwhendone_var.get() and job.status == "done":
                 reveal(job.filepath)
+
+    # ------------------------------------------------------------ editor page
+    def _build_editor_page(self, page):
+        page.grid_columnconfigure(0, weight=1)
+        page.grid_rowconfigure(1, weight=1)
+        self.ed_sub, actions = self._header(page, "Editor", "Open a video to trim, crop and adjust it.")
+        self.ed_open_btn = self.ghost(actions, "Open video", self.ed_open_dialog, "folder", height=36)
+        self.ed_open_btn.pack(side="left")
+
+        self.ed_info = None
+        self.ed = None
+        self.ed_undo = []
+        self.ed_last_push = (None, 0.0)
+        self.ed_t = 0.0
+        self.ed_frame = None
+        self.ed_frame_busy = False
+        self.ed_frame_want = None
+        self.ed_tiles = {}
+        self.ed_tile_n = 0
+        self.ed_token = 0
+        self.ed_drag = None
+        self.ed_player = None
+        self.ed_reserved = set()
+        self.ed_photo = None
+        self.ed_strip_photo = None
+        self.ed_syncing = False
+
+        # empty state (no file yet, or no ffmpeg)
+        self.ed_empty = ctk.CTkFrame(page, fg_color="transparent")
+        self.ed_empty.grid(row=1, column=0, sticky="nsew")
+        inner = ctk.CTkFrame(self.ed_empty, fg_color="transparent")
+        inner.place(relx=0.5, rely=0.42, anchor="center")
+        if editor_engine.available():
+            self.empty_state(inner, "scissors", "Open a video to start editing",
+                             "Pick a file, or click Edit on anything in History or the Queue.").pack()
+            self.primary(inner, "Open video", self.ed_open_dialog, "folder", height=42, width=150).pack(pady=(18, 0))
+            ctk.CTkLabel(inner, text="Your original file is never changed. Edits are saved as a new file.",
+                         font=self.F["small"], text_color=FAINT).pack(pady=(14, 0))
+        else:
+            self.ed_open_btn.configure(state="disabled")
+            self.empty_state(inner, "scissors", "The editor needs ffmpeg",
+                             "Run Install.bat again to add it, then restart the app.").pack()
+
+        # workspace
+        self.ed_body = ctk.CTkFrame(page, fg_color="transparent")
+        self.ed_body.grid_columnconfigure(0, weight=1)
+        self.ed_body.grid_rowconfigure(0, weight=1)
+        left = ctk.CTkFrame(self.ed_body, fg_color="transparent")
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 16))
+        left.grid_columnconfigure(0, weight=1)
+        left.grid_rowconfigure(0, weight=1)
+
+        pv = self.card(left)
+        pv.grid(row=0, column=0, sticky="nsew")
+        pv.grid_columnconfigure(0, weight=1)
+        pv.grid_rowconfigure(0, weight=1)
+        self.ed_canvas = tk.Canvas(pv, bg=PREVIEW_BG, highlightthickness=0, bd=0, cursor="arrow")
+        self.ed_canvas.grid(row=0, column=0, sticky="nsew", padx=12, pady=12)
+        self.ed_canvas.bind("<Configure>", lambda e: self._ed_draw_preview())
+        self.ed_canvas.bind("<ButtonPress-1>", self._ed_crop_press)
+        self.ed_canvas.bind("<B1-Motion>", self._ed_crop_move)
+        self.ed_canvas.bind("<ButtonRelease-1>", lambda e: setattr(self, "ed_drag", None))
+
+        tl = self.card(left)
+        tl.grid(row=1, column=0, sticky="we", pady=(12, 0))
+        tl.grid_columnconfigure(0, weight=1)
+        bar = ctk.CTkFrame(tl, fg_color="transparent")
+        bar.grid(row=0, column=0, sticky="we", padx=14, pady=(12, 8))
+        bar.grid_columnconfigure(4, weight=1)
+        self.ghost(bar, "", lambda: self._ed_step(-1), "chev_left", height=34, tip="Previous frame  (Left arrow)"
+                   ).grid(row=0, column=0)
+        self.soft(bar, "Play", self.ed_play, "play", height=34, width=84).grid(row=0, column=1, padx=6)
+        self.ghost(bar, "", lambda: self._ed_step(1), "chev_right", height=34, tip="Next frame  (Right arrow)"
+                   ).grid(row=0, column=2)
+        self.ed_time = ctk.CTkLabel(bar, text="0:00.0 / 0:00.0", font=self.F["body_semi"], text_color=TEXT2)
+        self.ed_time.grid(row=0, column=3, padx=(14, 0))
+        self.ghost(bar, "Split", self.ed_split, "split", height=34,
+                   tip="Split at the playhead. Then you can remove the part between two splits"
+                   ).grid(row=0, column=5, padx=(0, 6))
+        self.ed_remove_btn = self.ghost(bar, "Remove section", self.ed_toggle_section, "close", height=34)
+        self.ed_remove_btn.grid(row=0, column=6, padx=(0, 6))
+        self.ghost(bar, "", self.ed_undo_last, "undo", height=34, tip="Undo  (Ctrl+Z)").grid(row=0, column=7)
+
+        self.ed_tl = tk.Canvas(tl, height=64, highlightthickness=0, bd=0, cursor="hand2")
+        self.ed_tl.grid(row=1, column=0, sticky="we", padx=14)
+        self.ed_tl.bind("<Configure>", lambda e: self._ed_timeline_resized())
+        self.ed_tl.bind("<ButtonPress-1>", self._ed_tl_press)
+        self.ed_tl.bind("<B1-Motion>", self._ed_tl_move)
+        self.ed_tl.bind("<ButtonRelease-1>", self._ed_tl_release)
+        info = ctk.CTkFrame(tl, fg_color="transparent")
+        info.grid(row=2, column=0, sticky="we", padx=16, pady=(8, 12))
+        info.grid_columnconfigure(1, weight=1)
+        self.ed_keep = ctk.CTkLabel(info, text="", font=self.F["small"], text_color=MUTED, height=18)
+        self.ed_keep.grid(row=0, column=0, sticky="w")
+        self.ed_cuts = ctk.CTkLabel(info, text="", font=self.F["small"], text_color=RED, height=18)
+        self.ed_cuts.grid(row=0, column=1)
+        self.ed_len = ctk.CTkLabel(info, text="", font=self.F["small"], text_color=MUTED, height=18)
+        self.ed_len.grid(row=0, column=2, sticky="e")
+
+        # tools
+        right = ctk.CTkFrame(self.ed_body, fg_color="transparent", width=330)
+        right.grid(row=0, column=1, sticky="nsew")
+        right.grid_rowconfigure(0, weight=1)
+        right.grid_columnconfigure(0, weight=1)
+        tools = ctk.CTkScrollableFrame(right, fg_color="transparent", width=300)
+        tools.grid(row=0, column=0, sticky="nsew")
+        self.ed_tools = tools
+
+        def section(title, master=tools):
+            c = self.card(master)
+            if master is tools:
+                c.pack(fill="x", pady=(0, 12), padx=(0, 6))
+            c.grid_columnconfigure(0, weight=1)
+            self.caption(c, title).grid(row=0, column=0, columnspan=3, sticky="w", padx=16, pady=(14, 8))
+            return c
+
+        def slider_row(master, row, label, frm, to, steps, key, fmt):
+            ctk.CTkLabel(master, text=label, font=self.F["body"], height=20).grid(row=row, column=0, sticky="w",
+                                                                                  padx=16)
+            val = ctk.CTkLabel(master, text="", font=self.F["body_semi"], text_color=TEXT2, height=20)
+            val.grid(row=row, column=1, sticky="e", padx=16)
+            s = ctk.CTkSlider(master, from_=frm, to=to, number_of_steps=steps, height=18,
+                              command=lambda v, k=key, l=val, f=fmt: self._ed_slider(k, v, l, f))
+            s.grid(row=row + 1, column=0, columnspan=2, sticky="we", padx=10, pady=(2, 8))
+            self.ed_sliders[key] = (s, val, fmt)
+
+        self.ed_sliders = {}
+        c = section("Crop and rotate")
+        self.ed_aspect = ctk.CTkSegmentedButton(c, values=list(editor_engine.ASPECTS), height=32,
+                                                font=self.F["small"], command=self._ed_set_aspect)
+        self.ed_aspect.grid(row=1, column=0, columnspan=2, sticky="we", padx=12)
+        rr = ctk.CTkFrame(c, fg_color="transparent")
+        rr.grid(row=2, column=0, columnspan=2, sticky="we", padx=12, pady=(10, 4))
+        self.ed_rot_btn = self.ghost(rr, "Rotate", self.ed_rotate, "rotate", height=32)
+        self.ed_rot_btn.pack(side="left")
+        self.ed_flip_btn = self.ghost(rr, "Flip", self.ed_flip, "flip", height=32, tip="Mirror left to right")
+        self.ed_flip_btn.pack(side="left", padx=8)
+        self.ed_crop_hint = ctk.CTkLabel(c, text="", font=self.F["small"], text_color=MUTED, height=18,
+                                         anchor="w", justify="left", wraplength=250)
+        self.ed_crop_hint.grid(row=3, column=0, columnspan=2, sticky="w", padx=16, pady=(0, 14))
+
+        c = section("Speed and sound")
+        c.grid_columnconfigure(1, weight=1)
+        slider_row(c, 1, "Speed", 0.25, 2.0, 7, "speed", lambda v: f"{v:g}×")
+        slider_row(c, 3, "Volume", 0, 200, 20, "volume", lambda v: f"{v:.0f}%")
+        cb = ctk.CTkFrame(c, fg_color="transparent")
+        cb.grid(row=5, column=0, columnspan=2, sticky="w", padx=14, pady=(0, 14))
+        self.ed_checks = {}
+        for key, text in (("mute", "Mute"), ("fade_in", "Fade in"), ("fade_out", "Fade out")):
+            var = tk.BooleanVar()
+            ctk.CTkCheckBox(cb, text=text, variable=var, font=self.F["body"], checkbox_width=18,
+                            checkbox_height=18, width=20,
+                            command=lambda k=key, v=var: self._ed_check(k, v)).pack(side="left", padx=(0, 14))
+            self.ed_checks[key] = var
+
+        c = section("Look")
+        c.grid_columnconfigure(1, weight=1)
+        slider_row(c, 1, "Brightness", -100, 100, 40, "brightness", lambda v: f"{v:+.0f}" if v else "0")
+        slider_row(c, 3, "Contrast", -100, 100, 40, "contrast", lambda v: f"{v:+.0f}" if v else "0")
+        slider_row(c, 5, "Colour", -100, 100, 40, "saturation", lambda v: f"{v:+.0f}" if v else "0")
+        self.ghost(c, "Reset look", self.ed_reset_look, "retry", height=30, border=False, color=MUTED).grid(
+            row=7, column=0, sticky="w", padx=8, pady=(0, 10))
+        self.ed_look_card = c
+
+        c = section("Export", right)
+        c.grid(row=1, column=0, sticky="we", pady=(12, 0), padx=(13, 24))
+        c.grid_columnconfigure(1, weight=1)
+        self.ed_format = ctk.CTkSegmentedButton(c, values=editor_engine.EXPORT_FORMATS, height=34,
+                                                font=self.F["body_semi"], command=self._ed_set_format)
+        self.ed_format.grid(row=1, column=0, columnspan=2, sticky="we", padx=12)
+        ctk.CTkLabel(c, text="Quality", text_color=MUTED, font=self.F["small"], height=18).grid(
+            row=2, column=0, sticky="w", padx=16, pady=(10, 4))
+        self.ed_quality_var = tk.StringVar()
+        self.ed_quality = ctk.CTkOptionMenu(c, variable=self.ed_quality_var, values=["Same as original"],
+                                            height=36, font=self.F["body"], dropdown_font=self.F["body"],
+                                            dynamic_resizing=False, command=self._ed_set_quality)
+        self.ed_quality.grid(row=3, column=0, columnspan=2, sticky="we", padx=12)
+        self.ed_estimate = ctk.CTkLabel(c, text="", font=self.F["small"], text_color=MUTED, height=18, anchor="w",
+                                        justify="left", wraplength=250)
+        self.ed_estimate.grid(row=4, column=0, columnspan=2, sticky="w", padx=16, pady=(10, 0))
+        self.ed_hint = ctk.CTkLabel(c, text="", font=self.F["small"], text_color=GREEN, height=18, anchor="w",
+                                    justify="left", wraplength=250)
+        self.ed_hint.grid(row=5, column=0, columnspan=2, sticky="w", padx=16)
+        self.primary(c, "Export", self.ed_export, "download", height=44, font=self.F["big_button"]).grid(
+            row=6, column=0, columnspan=2, sticky="we", padx=12, pady=(12, 14))
+
+        for seq, fn in (("<Left>", lambda: self._ed_step(-1)), ("<Right>", lambda: self._ed_step(1)),
+                        ("<space>", self.ed_play), ("<Control-z>", self.ed_undo_last)):
+            self.bind(seq, lambda e, f=fn: self._ed_key(f), add="+")
+
+    # ---- loading
+    def ed_open_dialog(self):
+        path = filedialog.askopenfilename(
+            title="Open a video or song to edit",
+            filetypes=[("Videos and songs", "*.mp4 *.mkv *.webm *.mov *.m4v *.avi *.mp3 *.m4a *.opus *.flac "
+                                            "*.wav *.ogg"), ("All files", "*.*")])
+        if path:
+            self.ed_load(os.path.normpath(path))
+
+    def ed_load(self, path):
+        if not editor_engine.available():
+            self.show_page("editor")
+            return
+        if not path or not os.path.exists(path):
+            self.show_toast("That file isn't there any more")
+            return
+        self._ed_stop_player()
+        self.ed_token += 1
+        tok = self.ed_token
+        self.show_page("editor")
+        self.ed_sub.configure(text=f"Opening {os.path.basename(path)}…")
+
+        def work():
+            try:
+                info = editor_engine.probe(path)
+            except Exception as e:  # noqa: BLE001
+                self.events.put(("ed_error", tok, clean_err(e)))
+                return
+            self.events.put(("ed_loaded", tok, info))
+            info["keyframes"] = editor_engine.keyframes(info)
+            self.events.put(("ed_refresh", tok))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _ed_loaded(self, info):
+        self.ed_info = info
+        self.ed = editor_engine.new_edit(info)
+        self.ed_undo = []
+        self.ed_t = 0.0
+        self.ed_frame = None
+        self.ed_tiles = {}
+        self.ed_tile_n = 0
+        self.ed_empty.grid_remove()
+        self.ed_body.grid(row=1, column=0, sticky="nsew")
+        bits = [os.path.basename(info["path"]), fmt_clock(info["duration"], False)]
+        if info["has_video"]:
+            bits += [f"{info['width']}×{info['height']}", f"{info['fps']:.0f} fps"]
+        else:
+            bits.append("sound only")
+        bits.append(fmt_bytes(info["size"]))
+        self.ed_sub.configure(text="   ·   ".join(bits))
+        self._ed_sync_controls()
+        self._ed_request_frame(0.0)
+        self.after(50, self._ed_timeline_resized)
+
+    # ---- frames
+    def _ed_request_frame(self, t):
+        if not self.ed_info or not self.ed_info["has_video"]:
+            self._ed_draw_preview()
+            return
+        self.ed_frame_want = t
+        if self.ed_frame_busy:
+            return
+        self.ed_frame_busy = True
+        tok, path = self.ed_token, self.ed_info["path"]
+
+        def work(tt):
+            img = editor_engine.grab_frame(path, tt, width=1280)
+            self.events.put(("ed_frame", tok, tt, img))
+
+        self.ed_frame_want = None
+        threading.Thread(target=work, args=(t,), daemon=True).start()
+
+    def _ed_frame_arrived(self, t, img):
+        self.ed_frame_busy = False
+        if img is not None:
+            self.ed_frame = img
+            self._ed_draw_preview()
+        if self.ed_frame_want is not None:
+            self._ed_request_frame(self.ed_frame_want)
+
+    def _ed_look_image(self, img):
+        """The frame with rotation, flip and look applied (the crop is drawn on top)."""
+        from PIL import ImageEnhance
+        e = self.ed
+        rot = e["rotate"] % 360
+        if rot:
+            img = img.transpose({90: Image.ROTATE_270, 180: Image.ROTATE_180, 270: Image.ROTATE_90}[rot])
+        if e["mirror"]:
+            img = img.transpose(Image.FLIP_LEFT_RIGHT)
+        if e["brightness"]:
+            img = ImageEnhance.Brightness(img).enhance(1 + e["brightness"] / 100 * 0.6)
+        if e["contrast"]:
+            img = ImageEnhance.Contrast(img).enhance(1 + e["contrast"] / 100 * 0.5)
+        if e["saturation"]:
+            img = ImageEnhance.Color(img).enhance(1 + e["saturation"] / 100)
+        return img
+
+    def _ed_draw_preview(self):
+        cv = self.ed_canvas
+        cw, ch = cv.winfo_width(), cv.winfo_height()
+        cv.delete("all")
+        if not self.ed or cw < 20 or ch < 20:
+            return
+        if not self.ed_info["has_video"]:
+            ic = _draw_icon("music", (139, 147, 161, 255), 40)
+            self.ed_photo = ImageTk.PhotoImage(ic)
+            cv.create_image(cw // 2, ch // 2 - 14, image=self.ed_photo)
+            cv.create_text(cw // 2, ch // 2 + 40, text="Sound only", fill="#8B93A1",
+                           font=(self.fonts["text"], 11))
+            return
+        if self.ed_frame is None:
+            cv.create_text(cw // 2, ch // 2, text="Loading…", fill="#8B93A1", font=(self.fonts["text"], 11))
+            return
+        img = self._ed_look_image(self.ed_frame)
+        s = min(cw / img.width, ch / img.height)
+        w, h = max(1, int(img.width * s)), max(1, int(img.height * s))
+        img = img.resize((w, h), Image.BILINEAR)
+        x0, y0 = (cw - w) // 2, (ch - h) // 2
+        self.ed_view = (x0, y0, w, h)
+        crop = editor_engine.crop_rect(self.ed_info, self.ed)
+        box = None
+        if crop:
+            W, H = editor_engine.display_size(self.ed_info, self.ed)
+            k = w / W
+            box = (int(crop[0] * k), int(crop[1] * k), int((crop[0] + crop[2]) * k), int((crop[1] + crop[3]) * k))
+            dim = Image.eval(img, lambda v: int(v * 0.35))
+            dim.paste(img.crop(box), box[:2])
+            img = dim
+        self.ed_photo = ImageTk.PhotoImage(img)
+        cv.create_image(x0, y0, image=self.ed_photo, anchor="nw")
+        if box:
+            acc = self._ed_color(ACCENT)
+            cv.create_rectangle(x0 + box[0], y0 + box[1], x0 + box[2] - 1, y0 + box[3] - 1, outline=acc, width=2)
+            for xx in (box[0], box[2]):
+                for yy in (box[1], box[3]):
+                    cv.create_rectangle(x0 + xx - 4, y0 + yy - 4, x0 + xx + 4, y0 + yy + 4, fill=acc, outline="")
+            cv.configure(cursor="fleur")
+        else:
+            cv.configure(cursor="arrow")
+
+    def _ed_crop_press(self, e):
+        if self.ed and editor_engine.crop_rect(self.ed_info, self.ed):
+            self._ed_push("crop-move")
+            self.ed_drag = ("crop", e.x, e.y, self.ed["cx"], self.ed["cy"])
+
+    def _ed_crop_move(self, e):
+        if not self.ed_drag or self.ed_drag[0] != "crop" or not hasattr(self, "ed_view"):
+            return
+        _, x, y, cx, cy = self.ed_drag
+        _, _, w, h = self.ed_view
+        W, H = editor_engine.display_size(self.ed_info, self.ed)
+        c = editor_engine.crop_rect(self.ed_info, self.ed)
+        hx, hy = c[2] / W / 2, c[3] / H / 2
+        self.ed["cx"] = min(max(cx + (e.x - x) / w, hx), 1 - hx)
+        self.ed["cy"] = min(max(cy + (e.y - y) / h, hy), 1 - hy)
+        self._ed_draw_preview()
+
+    # ---- timeline
+    def _ed_color(self, pair):
+        return pair[1] if ctk.get_appearance_mode() == "Dark" else pair[0]
+
+    def _ed_timeline_resized(self):
+        if not self.ed:
+            return
+        w, h = self.ed_tl.winfo_width(), self.ed_tl.winfo_height()
+        if w < 50:
+            return
+        tile_h = h - 8
+        ratio = (self.ed_info["width"] / self.ed_info["height"]) if self.ed_info["has_video"] and \
+            self.ed_info["height"] else 16 / 9
+        n = max(4, min(40, round((w - 20) / max(tile_h * ratio, 20))))
+        if n != self.ed_tile_n and self.ed_info["has_video"]:
+            self.ed_tile_n = n
+            self.ed_tiles = {}
+            tok, path, dur = self.ed_token, self.ed_info["path"], self.ed_info["duration"]
+
+            def one(i):
+                img = editor_engine.grab_frame(path, (i + 0.5) * dur / n, height=tile_h * 2)
+                self.events.put(("ed_tile", tok, n, i, img))
+
+            for i in range(n):
+                self.thumb_pool.submit(one, i)
+        self._ed_draw_timeline()
+
+    def _ed_x(self, t):
+        w = self.ed_tl.winfo_width()
+        return 10 + (w - 20) * t / self.ed_info["duration"]
+
+    def _ed_t_at(self, x):
+        w = self.ed_tl.winfo_width()
+        return min(max((x - 10) / max(w - 20, 1), 0), 1) * self.ed_info["duration"]
+
+    def _ed_draw_timeline(self):
+        cv = self.ed_tl
+        cv.configure(bg=self._ed_color(CARD))
+        cv.delete("all")
+        if not self.ed:
+            return
+        w, h = cv.winfo_width(), cv.winfo_height()
+        tw, th = w - 20, h - 8
+        if tw < 10:
+            return
+        strip = Image.new("RGB", (tw, th), _hex_rgba(self._ed_color(INPUT))[:3])
+        n = self.ed_tile_n
+        if n and self.ed_info["has_video"]:
+            slot = tw / n
+            for i, tile in self.ed_tiles.items():
+                if tile is None:
+                    continue
+                sw = int(slot * (i + 1)) - int(slot * i)
+                sc = max(sw / tile.width, th / tile.height)
+                t2 = tile.resize((max(1, int(tile.width * sc)), max(1, int(tile.height * sc))), Image.BILINEAR)
+                left = (t2.width - sw) // 2
+                strip.paste(t2.crop((left, (t2.height - th) // 2, left + sw, (t2.height - th) // 2 + th)),
+                            (int(slot * i), 0))
+        elif not self.ed_info["has_video"]:
+            d = ImageDraw.Draw(strip)  # a simple waveform-like pattern for sound files
+            import math
+            mid = th // 2
+            col = _hex_rgba(self._ed_color(FAINT))[:3]
+            for x in range(0, tw, 3):
+                a = (0.35 + 0.65 * abs(math.sin(x * 0.07) * math.sin(x * 0.013))) * (th * 0.42)
+                d.line((x, mid - a, x, mid + a), fill=col, width=2)
+        dur = self.ed_info["duration"]
+
+        def px(t):
+            return int(tw * t / dur)
+
+        def shade(a, b, color, alpha):
+            a, b = max(px(a), 0), min(px(b), tw)
+            if b > a:
+                region = strip.crop((a, 0, b, th))
+                strip.paste(Image.blend(region, Image.new("RGB", region.size, color), alpha), (a, 0))
+
+        e = self.ed
+        shade(0, e["start"], (0, 0, 0), 0.62)
+        shade(e["end"], dur, (0, 0, 0), 0.62)
+        for a, b in e["removed"]:
+            shade(max(a, e["start"]), min(b, e["end"]), (217, 45, 32), 0.55)
+        self.ed_strip_photo = ImageTk.PhotoImage(strip)
+        cv.create_image(10, 4, image=self.ed_strip_photo, anchor="nw")
+        for s in e["splits"]:
+            x = self._ed_x(s)
+            cv.create_line(x, 4, x, h - 4, fill="#FFFFFF", width=1, dash=(3, 2))
+        acc = self._ed_color(ACCENT)
+        xs, xe = self._ed_x(e["start"]), self._ed_x(e["end"])
+        cv.create_rectangle(xs, 3, xe, h - 3, outline=acc, width=2)
+        for x, side in ((xs, -1), (xe, 1)):
+            cv.create_rectangle(x - 5 if side < 0 else x - 4, 2, x + 4 if side < 0 else x + 5, h - 2,
+                                fill=acc, outline="")
+            cv.create_line(x, h // 2 - 7, x, h // 2 + 7, fill="#FFFFFF", width=2)
+        xp = self._ed_x(self.ed_t)
+        cv.create_line(xp, 0, xp, h, fill="#FFFFFF", width=2)
+        cv.create_polygon(xp - 6, 0, xp + 6, 0, xp, 7, fill="#FFFFFF", outline="")
+
+    def _ed_tl_press(self, e):
+        if not self.ed:
+            return
+        xs, xe = self._ed_x(self.ed["start"]), self._ed_x(self.ed["end"])
+        if abs(e.x - xs) <= 8:
+            self._ed_push("trim")
+            self.ed_drag = ("start",)
+        elif abs(e.x - xe) <= 8:
+            self._ed_push("trim")
+            self.ed_drag = ("end",)
+        else:
+            self.ed_drag = ("seek",)
+            self._ed_seek(self._ed_t_at(e.x))
+
+    def _ed_tl_move(self, e):
+        if not self.ed or not self.ed_drag:
+            return
+        t = self._ed_t_at(e.x)
+        kind = self.ed_drag[0]
+        if kind == "start":
+            self.ed["start"] = round(min(t, self.ed["end"] - 0.1), 3)
+            self._ed_seek(self.ed["start"], changed=True)
+        elif kind == "end":
+            self.ed["end"] = round(max(t, self.ed["start"] + 0.1), 3)
+            self._ed_seek(max(self.ed["end"] - 0.05, 0), changed=True)
+        elif kind == "seek":
+            self._ed_seek(t)
+
+    def _ed_tl_release(self, e):
+        self.ed_drag = None
+
+    def _ed_seek(self, t, changed=False):
+        self.ed_t = min(max(t, 0.0), self.ed_info["duration"])
+        self._ed_request_frame(self.ed_t)
+        self._ed_update_info()
+        self._ed_draw_timeline()
+
+    def _ed_step(self, n):
+        if self.ed:
+            self._ed_seek(self.ed_t + n / max(self.ed_info["fps"], 1))
+
+    def _ed_key(self, fn):
+        if self.current_page != "editor" or not self.ed:
+            return
+        if isinstance(self.focus_get(), (tk.Entry, tk.Text)):
+            return
+        fn()
+
+    # ---- edits
+    def _ed_push(self, key):
+        import copy
+        import time
+        last_key, when = self.ed_last_push
+        now = time.monotonic()
+        if key and key == last_key and now - when < 1.2:
+            self.ed_last_push = (key, now)
+            return
+        self.ed_last_push = (key, now)
+        self.ed_undo.append(copy.deepcopy(self.ed))
+        del self.ed_undo[:-100]
+
+    def ed_undo_last(self):
+        if not self.ed:
+            return
+        if not self.ed_undo:
+            self.show_toast("Nothing to undo")
+            return
+        self.ed = self.ed_undo.pop()
+        self.ed_last_push = (None, 0.0)
+        self._ed_sync_controls()
+
+    def ed_split(self):
+        if not self.ed:
+            return
+        self._ed_push(None)
+        if not editor_engine.add_split(self.ed, self.ed_info["duration"], self.ed_t):
+            self.ed_undo.pop()
+            self.show_toast("Move the playhead to where you want to split")
+            return
+        self._ed_changed()
+
+    def ed_toggle_section(self):
+        if not self.ed:
+            return
+        if not self.ed["splits"]:
+            self.show_toast("Split first: move the playhead to each end of the part, and click Split")
+            return
+        self._ed_push(None)
+        editor_engine.toggle_section(self.ed, self.ed_info["duration"], self.ed_t)
+        self._ed_changed()
+
+    def ed_rotate(self):
+        if self.ed and self.ed_info["has_video"]:
+            self._ed_push(None)
+            self.ed["rotate"] = (self.ed["rotate"] + 90) % 360
+            self.ed["cx"] = self.ed["cy"] = 0.5
+            self._ed_changed()
+
+    def ed_flip(self):
+        if self.ed and self.ed_info["has_video"]:
+            self._ed_push(None)
+            self.ed["mirror"] = not self.ed["mirror"]
+            self._ed_changed()
+
+    def ed_reset_look(self):
+        if self.ed:
+            self._ed_push(None)
+            self.ed.update(brightness=0, contrast=0, saturation=0)
+            self._ed_sync_controls()
+
+    def _ed_set_aspect(self, value):
+        if self.ed and not self.ed_syncing:
+            self._ed_push(None)
+            self.ed["aspect"] = value
+            self.ed["cx"] = self.ed["cy"] = 0.5
+            self._ed_changed()
+
+    def _ed_slider(self, key, v, label, fmt):
+        if not self.ed or self.ed_syncing:
+            return
+        self._ed_push(key)
+        if key == "speed":
+            self.ed["speed"] = round(v * 4) / 4
+        elif key == "volume":
+            self.ed["volume"] = round(v) / 100
+        else:
+            self.ed[key] = int(round(v))
+        label.configure(text=fmt(v))
+        self._ed_changed(redraw_timeline=False)
+
+    def _ed_check(self, key, var):
+        if self.ed and not self.ed_syncing:
+            self._ed_push(None)
+            self.ed[key] = bool(var.get())
+            self._ed_changed(redraw_timeline=False)
+
+    def _ed_set_format(self, value):
+        if self.ed and not self.ed_syncing:
+            self._ed_push(None)
+            self.ed["format"] = value
+            self.ed["quality"] = editor_engine.QUALITY[value][0 if value != "GIF" else 1]
+            self._ed_sync_controls()
+
+    def _ed_set_quality(self, value):
+        if self.ed and not self.ed_syncing:
+            self._ed_push(None)
+            self.ed["quality"] = value
+            self._ed_update_info()
+
+    def _ed_changed(self, redraw_timeline=True):
+        self._ed_update_info()
+        self._ed_draw_preview()
+        if redraw_timeline:
+            self._ed_draw_timeline()
+
+    def _ed_sync_controls(self):
+        """Set every control from the edit (after opening a file or Undo)."""
+        e, info = self.ed, self.ed_info
+        self.ed_syncing = True
+        try:
+            self.ed_aspect.set(e["aspect"])
+            for w in (self.ed_aspect, self.ed_rot_btn, self.ed_flip_btn):
+                w.configure(state="normal" if info["has_video"] else "disabled")
+            for key, (s, label, fmt) in self.ed_sliders.items():
+                v = {"speed": e["speed"], "volume": e["volume"] * 100}.get(key, e.get(key, 0))
+                s.set(v)
+                label.configure(text=fmt(v))
+                look = key in ("brightness", "contrast", "saturation")
+                s.configure(state="disabled" if look and not info["has_video"] else "normal")
+            for key, var in self.ed_checks.items():
+                var.set(e[key])
+            self.ed_format.set(e["format"])
+            self.ed_quality.configure(values=editor_engine.QUALITY[e["format"]])
+            self.ed_quality_var.set(e["quality"])
+        finally:
+            self.ed_syncing = False
+        self._ed_changed()
+
+    def _ed_update_info(self):
+        e, info = self.ed, self.ed_info
+        if not e:
+            return
+        self.ed_time.configure(text=f"{fmt_clock(self.ed_t)} / {fmt_clock(info['duration'])}")
+        self.ed_keep.configure(text=f"Keep {fmt_clock(e['start'])} to {fmt_clock(e['end'])}")
+        nrem = len([r for r in e["removed"] if r[1] > e["start"] and r[0] < e["end"]])
+        self.ed_cuts.configure(text=f"{nrem} section{'s' if nrem != 1 else ''} removed" if nrem else "")
+        out = editor_engine.output_duration(e)
+        self.ed_len.configure(text=f"New length {fmt_clock(out, False)}")
+        sec = editor_engine.section_at(e, info["duration"], self.ed_t)
+        is_removed = any(abs(r[0] - sec[0]) < 1e-3 and abs(r[1] - sec[1]) < 1e-3 for r in e["removed"])
+        self.ed_remove_btn.configure(text="Restore section" if is_removed else "Remove section",
+                                     image=self.icon("retry" if is_removed else "close", 15, TEXT2, nudge=1))
+        if info["has_video"]:
+            self.ed_crop_hint.configure(
+                text="Drag the box on the preview to choose what's kept." if e["aspect"] != "Original"
+                else "Pick a shape to crop, for example 9:16 for Shorts and Reels.")
+        else:
+            self.ed_crop_hint.configure(text="This file has no picture.")
+        p = editor_engine.problem(info, e)
+        if p:
+            self.ed_estimate.configure(text=p, text_color=RED)
+            self.ed_hint.configure(text="")
+            return
+        self.ed_estimate.configure(
+            text=f"About {fmt_bytes(editor_engine.estimate_size(info, e))}   ·   {fmt_clock(out, False)} long",
+            text_color=MUTED)
+        if editor_engine.is_fast(info, e):
+            self.ed_hint.configure(text="Only trimmed: saves in seconds at full quality.", text_color=GREEN)
+        elif e["format"] != "MP3" and out > 600:
+            self.ed_hint.configure(text="Long video: exporting can take a while. It runs in the Queue.",
+                                   text_color=MUTED)
+        else:
+            self.ed_hint.configure(text="Saved as a new file next to the original.", text_color=MUTED)
+
+    # ---- play and export
+    def _ed_stop_player(self):
+        if self.ed_player and self.ed_player.poll() is None:
+            try:
+                self.ed_player.kill()
+            except OSError:
+                pass
+        self.ed_player = None
+
+    def ed_play(self):
+        if not self.ed:
+            return
+        self._ed_stop_player()
+        cmd = editor_engine.preview_command(self.ed_info, self.ed, self.ed_t)
+        if not cmd:
+            open_path(self.ed_info["path"])
+            return
+        try:
+            self.ed_player = subprocess.Popen(cmd, creationflags=editor_engine.NO_WINDOW,
+                                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                              stderr=subprocess.DEVNULL)
+        except OSError:
+            open_path(self.ed_info["path"])
+            return
+        self.show_toast("Playing from the playhead with your edits. Press Esc to close it.", 4000)
+
+    def ed_export(self):
+        if not self.ed:
+            return
+        p = editor_engine.problem(self.ed_info, self.ed)
+        if p:
+            self.show_toast(p, 5000)
+            return
+        import copy
+        out = editor_engine.output_path(self.ed_info, self.ed, self.ed_reserved)
+        self.ed_reserved.add(out)
+        job = ExportJob(self.ed_info, copy.deepcopy(self.ed), out)
+        self._enqueue([job])
+        if self.ed_frame is not None and self.ed_info["has_video"]:
+            img = self._ed_look_image(self.ed_frame)
+            c = editor_engine.crop_rect(self.ed_info, self.ed)
+            if c:
+                W, _ = editor_engine.display_size(self.ed_info, self.ed)
+                k = img.width / W
+                img = img.crop((int(c[0] * k), int(c[1] * k), int((c[0] + c[2]) * k), int((c[1] + c[3]) * k)))
+            self.events.put(("job_thumb", job, img))
+
+    def _run_export(self, job):
+        import time
+        started = time.monotonic()
+
+        def progress(f):
+            job.progress = f
+            el = time.monotonic() - started
+            left = el / f - el if f > 0.02 else None
+            job.detail = f"Exporting   ·   {f * 100:.0f}%" + (f"   ·   about {fmt_duration(left)} left"
+                                                              if left is not None else "")
+            job.dirty = True
+
+        try:
+            cmd, out_dur = editor_engine.build_command(job.info, job.edit, job.out)
+            editor_engine.run_export(cmd, out_dur, progress, job.cancel)
+            job.filepath = job.out
+            job.status, job.progress = "done", 1.0
+            job.detail = f"{fmt_bytes(os.path.getsize(job.out))}   ·   {os.path.basename(job.out)}"
+        except editor_engine.ExportStopped:
+            job.status, job.detail = "cancelled", ""
+        except Exception as e:  # noqa: BLE001
+            job.status, job.detail = "error", clean_err(e)
+        job.dirty = True
+        self.events.put(("job_done", job))
 
     # ---------------------------------------------------------- history page
     def _build_history_page(self, page):
@@ -2069,8 +2874,9 @@ class App(ctk.CTk):
             row = ctk.CTkFrame(box, fg_color="transparent")
             row.grid(row=2 * i, column=0, sticky="we", padx=6, pady=4)
             row.grid_columnconfigure(1, weight=1)
-            audio = (h.get("summary") or "").startswith("Audio")
-            self.icon_tile(row, "music" if audio else "video", 42, INPUT, MUTED, 11).grid(
+            summ = h.get("summary") or ""
+            kind_icon = "music" if summ.startswith("Audio") else "scissors" if summ.startswith("Edit") else "video"
+            self.icon_tile(row, kind_icon, 42, INPUT, MUTED, 11).grid(
                 row=0, column=0, rowspan=2, padx=(12, 14), pady=10)
             ctk.CTkLabel(row, text=shorten(h.get("title"), 80), font=self.F["h3"], anchor="w", height=20).grid(
                 row=0, column=1, sticky="we", pady=(12, 0))
@@ -2088,10 +2894,15 @@ class App(ctk.CTk):
             if not exists:
                 play.configure(state="disabled")
             play.pack(side="left", padx=(0, 4))
-            for ic, tip, cmd in (("folder", "Show in folder", lambda p=h.get("path"): reveal(p)),
-                                 ("link", "Open the original page", lambda u=h.get("url"): webbrowser.open(u)),
-                                 ("retry", "Download again", lambda u=h.get("url"): self._redownload(u)),
-                                 ("close", "Remove from history", lambda e=h: self._delete_history(e))):
+            row_btns = []
+            if exists and editor_engine.available():
+                row_btns.append(("scissors", "Edit in the Editor", lambda p=h.get("path"): self.ed_load(p)))
+            row_btns.append(("folder", "Show in folder", lambda p=h.get("path"): reveal(p)))
+            if h.get("url"):
+                row_btns += [("link", "Open the original page", lambda u=h.get("url"): webbrowser.open(u)),
+                             ("retry", "Download again", lambda u=h.get("url"): self._redownload(u))]
+            row_btns.append(("close", "Remove from history", lambda e=h: self._delete_history(e)))
+            for ic, tip, cmd in row_btns:
                 self.ghost(bf, "", cmd, ic, color=MUTED, height=32, border=False, tip=tip).pack(side="left",
                                                                                                 padx=1)
 
@@ -2246,6 +3057,7 @@ class App(ctk.CTk):
                       "just as your browser would. That site can see your IP address, as usual."),
             ("history", "History, settings and unfinished downloads are saved only on this PC. Clear history "
                         "any time on the History page."),
+            ("scissors", "The Editor works entirely on this PC. Nothing you open or export is uploaded."),
             ("paste", "Clipboard watching reads copied text on this PC to spot YouTube links. Nothing is sent "
                       "anywhere. Turn it off under Behaviour."),
             ("settings", "Use cookies from (off by default): some videos (age-restricted, members-only, "
@@ -2278,6 +3090,8 @@ class App(ctk.CTk):
     def _set_appearance(self, value):
         ctk.set_appearance_mode(value)
         self.save_settings()
+        if self.ed:
+            self.after(50, self._ed_changed)
 
     def update_ytdlp(self):
         self.update_btn.configure(state="disabled", text="Updating…")
@@ -2316,6 +3130,19 @@ class App(ctk.CTk):
                     self.set_status(f"Couldn't load this link: {ev[2]}", "error")
                 elif kind == "job_done":
                     self._on_job_done(ev[1])
+                elif kind.startswith("ed_") and ev[1] == self.ed_token:
+                    if kind == "ed_loaded":
+                        self._ed_loaded(ev[2])
+                    elif kind == "ed_error":
+                        self.ed_sub.configure(text="Open a video to trim, crop and adjust it.")
+                        self.show_toast(f"Couldn't open that file: {ev[2]}", 5000)
+                    elif kind == "ed_refresh" and self.ed:
+                        self._ed_update_info()
+                    elif kind == "ed_frame":
+                        self._ed_frame_arrived(ev[2], ev[3])
+                    elif kind == "ed_tile" and ev[2] == self.ed_tile_n:
+                        self.ed_tiles[ev[3]] = ev[4]
+                        self.ed_tiles_dirty = True
                 elif kind == "job_thumb":
                     job, img = ev[1], ev[2]
                     if job.widgets and job.widgets["thumb"].winfo_exists():
@@ -2329,6 +3156,9 @@ class App(ctk.CTk):
         except queue.Empty:
             pass
 
+        if getattr(self, "ed_tiles_dirty", False):  # redraw the filmstrip once per tick, not per tile
+            self.ed_tiles_dirty = False
+            self._ed_draw_timeline()
         try:
             # scheduler
             limit = int(self.concurrent_var.get() or 2)
@@ -2371,19 +3201,30 @@ class App(ctk.CTk):
             self.after(120, self.poll)
 
     def on_close(self):
-        unfinished = [j for j in self.jobs if j.active or j.status in ("queued", "paused")]
-        if unfinished and not messagebox.askyesno(
-                "Unfinished downloads",
-                f"{len(unfinished)} download(s) aren't finished.\n\n"
-                "They'll be paused and kept. Press Resume next time you open the app "
-                "to continue where they left off.\n\nQuit now?"):
+        pending = [j for j in self.jobs if j.active or j.status in ("queued", "paused")]
+        exports = [j for j in pending if isinstance(j, ExportJob)]
+        unfinished = [j for j in pending if not isinstance(j, ExportJob)]
+        msg = []
+        if unfinished:
+            msg.append(f"{len(unfinished)} download(s) aren't finished. They'll be paused and kept. Press Resume "
+                       "next time you open the app to continue where they left off.")
+        if exports:
+            msg.append(f"{len(exports)} export(s) aren't finished. They'll be stopped, and you can export "
+                       "again later.")
+        if msg and not messagebox.askyesno("Unfinished work", "\n\n".join(msg) + "\n\nQuit now?"):
             return
+        self._ed_stop_player()
         for j in self.jobs:
-            if j.active:
+            if isinstance(j, ExportJob):
+                if j.active or j.status in ("queued", "paused"):
+                    j.cancel.set()
+                    j.status = j.status if j.active else "cancelled"
+            elif j.active:
                 j.pause.set()
         # give running downloads a moment to stop cleanly
         deadline = datetime.now().timestamp() + 4
-        while any(j.status == "downloading" for j in self.jobs) and datetime.now().timestamp() < deadline:
+        while any(j.status == "downloading" or (isinstance(j, ExportJob) and j.active) for j in self.jobs) \
+                and datetime.now().timestamp() < deadline:
             self.update()
             self.after(50)
         self.save_unfinished()
@@ -2393,7 +3234,7 @@ class App(ctk.CTk):
 
     def save_unfinished(self):
         keep = [j.to_dict() for j in self.jobs
-                if j.active or j.status in ("queued", "paused")]
+                if not isinstance(j, ExportJob) and (j.active or j.status in ("queued", "paused"))]
         try:
             save_json(QUEUE_FILE, keep)
         except OSError:
