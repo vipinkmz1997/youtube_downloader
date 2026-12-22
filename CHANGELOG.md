@@ -23,13 +23,12 @@ First release.
 **Look and feel**
 - Modern dark and light themes with an indigo accent, Windows 11 fonts and drawn icons
 - Sidebar navigation with a queue counter
-- Settings → Download engine shows the yt-dlp version (with one-click update) and whether ffmpeg is ready
+- Settings → Download engine shows whether everything is ready, with a one-click update
 - Settings grouped into sections, including a plain-language Privacy summary
 
 **Installation**
-- One-click `Install.bat`: installs Python and ffmpeg with winget if they're missing (asks first),
-  plus the Python packages
+- One-click `Install.bat` that installs any missing components for you (asks first)
 - Desktop and Start menu shortcuts, an entry in Settings → Apps and an uninstaller
 - Sharp app icon in the title bar and on the taskbar, with taskbar pinning
-- Runs on PCs with Smart App Control turned on
+- Works with Windows' strictest app-security setting turned on
 - Settings and history kept in `%LOCALAPPDATA%\YT Downloader`

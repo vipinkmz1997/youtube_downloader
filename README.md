@@ -5,8 +5,6 @@
 **Version 1.0.0.** See [CHANGELOG.md](CHANGELOG.md) for what's in each version.
 
 A modern desktop app for Windows that downloads YouTube videos, Shorts, music and playlists, plus videos from about 1,600 other websites.
-It's built with Python, [CustomTkinter](https://github.com/TomSchimansky/CustomTkinter) for the
-interface and [yt-dlp](https://github.com/yt-dlp/yt-dlp) for downloading.
 
 > Please only download videos you own or have permission to download. YouTube's Terms of Service
 > do not allow downloading other content.
@@ -40,12 +38,12 @@ interface and [yt-dlp](https://github.com/yt-dlp/yt-dlp) for downloading.
 - A plain-language Privacy summary
 - Default folder, how files are named, how many downloads run at once, speed limit
 - Optional sign-in through your browser, for age-restricted or members-only videos
-- One-click **Update yt-dlp** button
+- One-click update of the download engine, for when websites change
 
 ## Supported websites
 
-The app downloads with yt-dlp, which works with **about 1,600 websites**. In the app, click
-**Supported sites** under the link box to see this list and to check whether a particular link works.
+The app works with **about 1,600 websites**. In the app, click **Supported sites** under the link
+box to see this list, check whether a particular link works, or open the full list online.
 
 **YouTube (fully supported)**
 - Videos and Shorts, in any available quality up to 4K/8K
@@ -56,13 +54,12 @@ The app downloads with yt-dlp, which works with **about 1,600 websites**. In the
 **Popular other sites**
 Vimeo · Dailymotion · X (Twitter) · Facebook · Instagram · TikTok · Reddit · Twitch (videos & clips) ·
 SoundCloud · Bandcamp · Mixcloud · Bilibili · Rumble · TED · Streamable · Pinterest · Archive.org,
-and many news, sports and education sites. Full list:
-[yt-dlp supported sites](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md).
+and many news, sports and education sites.
 
 **Good to know**
 - Some sites (Instagram, Facebook, private or age-restricted videos) need you to be signed in. Sign in on that site in your browser, then choose it under **Settings → Use cookies from**.
 - **Copy-protected (DRM) services can't be downloaded:** Netflix, Prime Video, Disney+, Hulu, Spotify, Apple Music and similar.
-- Websites change often. If a site stops working, use **Settings → Update yt-dlp**.
+- Websites change often. If a site stops working, click **Update** in **Settings → Download engine**.
 - The clipboard pickup only watches for YouTube links. For other sites, paste the link yourself.
 - For a site with no dedicated support, the app still tries to find a video on the page, but it may not work.
 
@@ -77,8 +74,8 @@ The app never sends anything about you, or what you download, to the developer o
 | Fetching and downloading | The website the link is from, and its thumbnail images | The same requests your browser would make. That site sees your IP address, as when you visit it |
 | *Skip sponsor segments* (off by default) | [SponsorBlock](https://sponsor.ajay.app) | The first 4 characters of a scrambled (hashed) video ID, so it can't tell which video you're watching |
 | *Use cookies from* a browser (off by default, see below) | Only the website being downloaded from | Your sign-in for that site, so it treats the download as coming from you |
-| **Update yt-dlp** button | PyPI, the Python package site | A normal package download |
-| `Install.bat` | PyPI and, if Python or ffmpeg is missing, Microsoft's winget catalogue | Normal package downloads |
+| **Update** in Settings → Download engine | The official package server | A normal download of the latest version |
+| `Install.bat` | The official package server and, if a component is missing, Microsoft's winget catalogue | Normal downloads of the app's components |
 | **Full list online** in Supported sites | GitHub, in your browser | Only when you click it |
 
 **Why the app can read your browser's cookies (only if you turn it on)**
@@ -113,18 +110,12 @@ app under **Settings → Privacy**.
 
 ## Requirements
 
-- **Windows 10 or 11.** That's all you need to start: setup installs everything else.
+**Windows 10 or 11** and an internet connection. That's all: setup installs everything else the app
+needs. If a component is missing, it asks first, then installs it with **winget**, Windows' built-in
+app installer. No administrator rights are needed.
 
-What setup installs, if it's missing:
-| Needed | How |
-|---|---|
-| **Python 3.10+** | Installs Python 3.12 for your account with **winget**, Windows' built-in app installer. It asks first |
-| **ffmpeg** (recommended) | Installs it with winget. It asks first. Without ffmpeg, videos are limited to about 720p and MP3 conversion is turned off |
-| Python packages (yt-dlp, CustomTkinter, Pillow) | Installs them automatically |
-
-winget is built into Windows 11 and up-to-date Windows 10. On a PC without it, install
-[Python](https://www.python.org/downloads/) (tick **"Add python.exe to PATH"**) and, optionally,
-[ffmpeg](https://www.gyan.dev/ffmpeg/builds/) yourself, then run setup.
+winget is built into Windows 11 and up-to-date Windows 10. On a PC without it, setup tells you
+what to install yourself.
 
 ## Installation
 
@@ -135,33 +126,21 @@ winget is built into Windows 11 and up-to-date Windows 10. On a PC without it, i
 2. Double-click **`Install.bat`**.
    - If Windows shows **"Windows protected your PC"**, click **More info → Run anyway**. Windows
      shows this the first time you run any file from the internet that isn't digitally signed.
-   - If Python or ffmpeg is missing, setup asks whether to install it. Answer **Y**.
+   - If setup asks to install a missing component, answer **Y**.
 
-Setup then installs the Python packages and copies the app to
-`%LOCALAPPDATA%\Programs\YT Downloader`. It also adds:
+Setup copies the app to `%LOCALAPPDATA%\Programs\YT Downloader` and adds:
 - a **YT Downloader** shortcut, with the app's icon, on your Desktop and in the Start menu;
 - an entry in **Settings → Apps → Installed apps**, where you can uninstall it.
 
-It's installed for your Windows account only, so it needs no administrator rights. After it finishes,
-you can delete the downloaded folder if you like. To install a newer version, download it again and
-run `Install.bat` again. Your settings and history are kept.
+It's installed for your Windows account only. After it finishes, you can delete the downloaded
+folder if you like. To install a newer version, download it again and run `Install.bat` again.
+Your settings and history are kept.
 
 `Install.bat /y` answers Yes to every question, for unattended setup.
 
 **Uninstall:** go to Settings → Apps → Installed apps → YT Downloader → **Uninstall**. Your
 downloaded videos are never deleted, and it asks before removing your settings and history.
-Python and ffmpeg stay installed; remove them separately in Settings → Apps if you want to.
-
-### Why a shortcut and not an .exe?
-
-Windows 11's **Smart App Control** blocks any unsigned `.exe` it doesn't recognise, and there's no
-way to make an exception for one app. A home-made `.exe` would only run with a paid code-signing
-certificate, or with that protection turned off. Instead, the shortcut starts the app with Python's
-own `pythonw.exe`, which is signed and allowed to run, and opens no console window. The app
-still gets its own icon in the title bar and on the taskbar.
-
-**For developers:** `scripts\run_from_source.bat` runs the app straight from `src\` without
-installing it, or run `python src\yt_downloader.py`.
+Components that setup installed stay on your PC; you can remove them separately in Settings → Apps.
 
 ## How to use it
 
@@ -205,25 +184,19 @@ Limits:
 
 | Problem | Fix |
 |---|---|
-| Downloads suddenly fail ("Sign in to confirm…", "HTTP Error 403", "unable to extract") | YouTube changed something. Click **Settings → Update yt-dlp**, or run `python -m pip install -U yt-dlp`, then restart the app |
-| ffmpeg shows MISSING in Settings → Download engine, quality stuck at 720p, no MP3 | Run `Install.bat` again (it offers to install ffmpeg), or run `winget install Gyan.FFmpeg`, then restart the app |
-| Age-restricted or members-only video won't download | Settings → **Use cookies from** your browser (sign in to YouTube there first, then close that browser) |
-| Setup can't install Python ("winget isn't available") | Install Python from python.org and tick **"Add python.exe to PATH"**, then run `Install.bat` again |
-| Setup says Python could not be installed | The details are in `%TEMP%\ytd-python.log`. Check your internet connection and run setup again |
-| The shortcut does nothing | Run `python "%LOCALAPPDATA%\Programs\YT Downloader\src\yt_downloader.py"` in a terminal to see the error |
-| "Missing packages" message | Run `python -m pip install -U -r requirements.txt` |
+| Downloads suddenly fail ("Sign in to confirm…", "HTTP Error 403", "unable to extract") | The website changed something. Click **Update** in **Settings → Download engine**, then restart the app |
+| Something shows **MISSING** in Settings → Download engine, quality stuck at 720p, no MP3 | Run `Install.bat` again. It offers to install what's missing. Then restart the app |
+| Age-restricted or members-only video won't download | Settings → **Use cookies from** your browser (sign in to the site there first, then close that browser) |
+| Setup says winget isn't available | Update Windows, or install **App Installer** from the Microsoft Store, then run `Install.bat` again |
+| Setup says a component could not be installed | Check your internet connection and run setup again. Details are in `%TEMP%\ytd-*.log` |
+| The shortcut does nothing, or a "Missing packages" message | Run `Install.bat` again |
 
 ## Project files
 
 | Path | Purpose |
 |---|---|
-| `Install.bat` | One-click setup: packages, app files, shortcuts and the Settings → Apps entry |
-| `src/yt_downloader.py` | The whole app (interface, queue, downloads) |
-| `assets/` | The app icon (`icon.ico` for Windows, `icon.png`) |
-| `scripts/python_check.py` | Lets setup tell a working Python apart from the Microsoft Store placeholder |
-| `scripts/set_app_id.py` | Gives the shortcuts the app's ID, for a sharp taskbar icon and taskbar pinning |
-| `scripts/register.ps1` | Creates the shortcuts and the Settings → Apps entry (used by `Install.bat`) |
-| `scripts/uninstall.bat` | Copied into the install folder as `Uninstall.bat` |
-| `scripts/run_from_source.bat` | Runs the app from `src/` without installing (for development) |
+| `Install.bat` | One-click setup |
+| `src/` | The app |
+| `assets/` | The app icon |
+| `scripts/` | Helpers used by setup and the uninstaller |
 | `CHANGELOG.md` | What changed in each version |
-| `requirements.txt` | Python packages: yt-dlp, customtkinter, pillow |
