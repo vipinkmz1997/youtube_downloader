@@ -76,10 +76,29 @@ The app never sends anything about you, or what you download, to the developer o
 |---|---|---|
 | Fetching and downloading | The website the link is from, and its thumbnail images | The same requests your browser would make. That site sees your IP address, as when you visit it |
 | *Skip sponsor segments* (off by default) | [SponsorBlock](https://sponsor.ajay.app) | The first 4 characters of a scrambled (hashed) video ID, so it can't tell which video you're watching |
-| *Use cookies from* a browser (off by default) | Only the website being downloaded from | Your sign-in cookies for that site, read from your browser on this PC |
+| *Use cookies from* a browser (off by default, see below) | Only the website being downloaded from | Your sign-in for that site, so it treats the download as coming from you |
 | **Update yt-dlp** button | PyPI, the Python package site | A normal package download |
 | `Install.bat` | PyPI and, if Python or ffmpeg is missing, Microsoft's winget catalogue | Normal package downloads |
 | **Full list online** in Supported sites | GitHub, in your browser | Only when you click it |
+
+**Why the app can read your browser's cookies (only if you turn it on)**
+
+Some videos are only shown to signed-in people: age-restricted videos, members-only or
+paid videos, private videos someone shared with you, and most Instagram and Facebook videos.
+A website remembers that you're signed in through small files called *cookies*, which your
+browser keeps. The app **never asks for your password**. Instead, you can let it borrow your
+browser's sign-in, so the site lets it download the video just as it would let you watch it.
+
+- **Off by default.** Nothing is read unless you choose a browser.
+- **Turn it on or off any time** in the app: **Settings → Sign-in → Use cookies from**. Pick your
+  browser (Chrome, Edge, Firefox, Brave, Opera or Vivaldi) to turn it on, or **None** to turn it off.
+  The change applies straight away.
+- **Only read when needed:** while fetching a link or downloading, and only on this PC.
+- **Sent only where they belong:** each cookie goes only to the website it came from, as your
+  browser does. Nothing is sent to the developer or anyone else.
+- **Never saved:** the app keeps the cookies in memory only while it works, and doesn't copy them to a file.
+
+Only turn it on when a video needs it. For most YouTube videos it's not needed.
 
 **What it stores, only on your PC**
 - **History:** title, link, file location, date, size and format of each finished download. You can clear it any time on the History page.

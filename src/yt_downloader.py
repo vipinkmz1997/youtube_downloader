@@ -2208,8 +2208,9 @@ class App(ctk.CTk):
         finish(c)
 
         c = section("Sign-in", "Only needed for videos that require an account.")
-        row(c, "Use cookies from", "For age-restricted or members-only videos. Sign in on that site in the\n"
-                                   "browser first, then close the browser before downloading.",
+        row(c, "Use cookies from", "Off when set to None. Borrows your browser's sign-in for age-restricted\n"
+                                   "or members-only videos. Sign in on that site in the browser first, then\n"
+                                   "close the browser before downloading. See Privacy below.",
             menu(self.cookies_var, BROWSERS, 140))
         finish(c)
 
@@ -2247,9 +2248,13 @@ class App(ctk.CTk):
                         "any time on the History page."),
             ("paste", "Clipboard watching reads copied text on this PC to spot YouTube links. Nothing is sent "
                       "anywhere. Turn it off under Behaviour."),
-            ("link", "Optional extras: Skip sponsor segments asks SponsorBlock about a video using only a short, "
-                     "anonymous code. Use cookies from your browser shares your sign-in only with the site "
-                     "being downloaded from. Update yt-dlp contacts the Python package site (PyPI)."),
+            ("settings", "Use cookies from (off by default): some videos (age-restricted, members-only, "
+                         "private ones shared with you) need you to be signed in. The app never asks for your "
+                         "password; instead it can borrow your browser's sign-in while downloading. Cookies are "
+                         "sent only to the site they belong to and are never saved. Turn it on or off above "
+                         "under Sign-in (None = off)."),
+            ("link", "Other optional extras: Skip sponsor segments asks SponsorBlock about a video using only a "
+                     "short, anonymous code. Update yt-dlp contacts the Python package site (PyPI)."),
         )
         for name, text in points:
             r = c.next_row
