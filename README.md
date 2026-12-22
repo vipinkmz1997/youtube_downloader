@@ -45,9 +45,8 @@ menu and **Settings → Apps**. No administrator rights are needed.
 - Your history, settings and downloads stay on your PC. You can clear the history any time.
 - **Clipboard pickup** checks copied text on your PC for YouTube links. Nothing is saved or sent.
   Turn it off in **Settings → Behaviour**.
-- **Skip sponsor segments** (off by default) asks the community service
-  [SponsorBlock](https://sponsor.ajay.app) about a video using a short anonymous code, so it can't
-  tell which video you're downloading.
+- **Skip sponsor segments** (off by default) asks a community database about a video using a short
+  anonymous code, so it can't tell which video you're downloading.
 - **Use cookies from** a browser (off by default) is only for videos that need you to be signed in, such
   as age-restricted or members-only videos. The app never asks for your password. Instead it borrows
   your browser's sign-in while downloading. The cookies go only to the site they belong to and are
