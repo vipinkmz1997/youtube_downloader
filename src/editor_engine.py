@@ -61,6 +61,8 @@ def probe(path):
                   and not (s.get("disposition") or {}).get("attached_pic")), None)
     audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
     duration = _num(fmt.get("duration")) or _num((video or {}).get("duration")) or _num((audio or {}).get("duration"))
+    if not duration and (video or audio):
+        duration = _measure_duration(path)  # some recordings and cut-off downloads don't store their length
     if not duration or not (video or audio):
         raise ValueError("This file has no video or sound the editor can read.")
     info = {
@@ -68,6 +70,7 @@ def probe(path):
         "bitrate": _num(fmt.get("bit_rate")) or 0, "has_video": bool(video), "has_audio": bool(audio),
         "ext": os.path.splitext(path)[1].lower().lstrip("."),
         "width": 0, "height": 0, "fps": 30.0, "video_index": None, "audio_index": None,
+        "vcodec": (video or {}).get("codec_name"), "acodec": (audio or {}).get("codec_name"),
     }
     if video:
         w, h = int(video.get("width") or 0), int(video.get("height") or 0)
@@ -82,6 +85,23 @@ def probe(path):
                      "title": (st.get("tags") or {}).get("title") or ""}
                     for st in streams if st.get("codec_type") == "subtitle" and st.get("codec_name") in TEXT_SUBS]
     return info
+
+
+def _measure_duration(path):
+    """Length of a file whose header doesn't say, found by reading through it (no decoding)."""
+    cmd = [tool("ffmpeg"), "-hide_banner", "-v", "error", "-i", path, "-map", "0:V?", "-map", "0:a?", "-c", "copy",
+           "-f", "null", "-", "-progress", "pipe:1", "-nostats"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, creationflags=NO_WINDOW, timeout=600)
+    except (OSError, subprocess.TimeoutExpired):
+        return 0.0
+    times = re.findall(rb"out_time_us=(\d+)", r.stdout)
+    return int(times[-1]) / 1e6 if times else 0.0
+
+
+# what each export format can hold as it is (for saving without re-encoding)
+COPY_OK = {"MP4": ({"h264", "hevc", "av1", "vp9", "mpeg4"}, {"aac", "mp3", "opus", "ac3", "eac3", "alac", "flac"}),
+           "WEBM": ({"vp8", "vp9", "av1"}, {"opus", "vorbis"})}
 
 
 def _num(v):
@@ -450,12 +470,15 @@ def crop_rect(info, edit):
 
 def is_fast(info, edit):
     """True when the export is only a trim that can copy the original data unchanged."""
-    same_box = {"mp4": "MP4", "m4v": "MP4", "webm": "WEBM"}.get(info["ext"]) == edit["format"]
+    vok, aok = COPY_OK.get(edit["format"], (set(), set()))
+    same_box = ({"mp4": "MP4", "m4v": "MP4", "webm": "WEBM"}.get(info["ext"]) == edit["format"]
+                and info.get("vcodec") in vok and (not info["has_audio"] or info.get("acodec") in aok))
     ranges = keep_ranges(edit)
     if len(ranges) != 1 or len(edit["clips"]) != 1 or edit["clips"][0]["at"] > 0.001 or all_sound_clips(edit):
         return False
     c = edit["clips"][0]
-    if edit.get("subs") or c.get("muted") or c.get("path", info["path"]) != info["path"] \
+    burned = edit.get("subs") and edit["subs"].get("mode") != SUB_MODES[1]  # a subtitle track can be added as is
+    if burned or c.get("muted") or c.get("path", info["path"]) != info["path"] \
             or any(ln["clips"] for ln in edit.get("vtracks", [])):
         return False
     start = ranges[0][0]
@@ -722,7 +745,16 @@ def build_command(info, edit, out, preview=None, box=(960, 640)):
         # copying starts at the keyframe at or before -ss: aim just past the chosen keyframe
         key = next((k for k in info.get("keyframes") or [] if abs(k - S) < 0.02), S)
         seek = ["-ss", f"{key + 0.002:.3f}" if key > 0 else "0", "-to", f"{E:.3f}", "-i", info["path"]]
-        cmd = head + seek + ["-map", "0:V", "-map", "0:a?", "-c", "copy", "-avoid_negative_ts", "make_zero"]
+        cmd = head + seek
+        cues = timed_cues(info, edit)
+        if cues:  # the picture and sound are copied untouched; only the subtitle track is new
+            cmd += ["-i", _srt_file(cues)]
+        cmd += ["-map", "0:V", "-map", "0:a?", "-c", "copy", "-avoid_negative_ts", "make_zero"]
+        if cues:
+            cmd += ["-map", "1:0", "-c:s", "mov_text" if edit["format"] == "MP4" else "webvtt",
+                    "-disposition:s:0", "default"]
+            if edit["subs"].get("lang"):
+                cmd += ["-metadata:s:s:0", f"language={edit['subs']['lang']}"]
         if edit["format"] == "MP4":
             cmd += ["-movflags", "+faststart"]
         return cmd + [out], out_dur

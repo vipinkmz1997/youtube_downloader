@@ -3890,7 +3890,13 @@ class App(ctk.CTk, *_DND_BASE):
             text=f"About {fmt_bytes(editor_engine.estimate_size(info, e))}   ·   {fmt_clock(out, False)} long",
             text_color=MUTED)
         if editor_engine.is_fast(info, e):
-            self.ed_hint.configure(text="Only trimmed: saves in seconds at full quality.", text_color=GREEN)
+            self.ed_hint.configure(
+                text="Saves in seconds at full quality: picture and sound are copied as they are"
+                     + (", with the subtitle track added." if e.get("subs") else "."), text_color=GREEN)
+        elif e.get("subs") and e["subs"].get("mode") == editor_engine.SUB_MODES[0] and editor_engine.is_fast(
+                info, dict(e, subs=dict(e["subs"], mode=editor_engine.SUB_MODES[1]))):
+            self.ed_hint.configure(text="Burning in redraws every frame, so this takes a while. "
+                                        "Choose Subtitle track to save in seconds.", text_color=AMBER)
         elif e["format"] != "MP3" and out > 600:
             self.ed_hint.configure(text="Long video: exporting can take a while. It runs in the Queue.",
                                    text_color=MUTED)

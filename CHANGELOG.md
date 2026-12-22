@@ -15,6 +15,11 @@
   after it). Drag a selected clip's edges to trim it
 - **Add audio** (the + on the audio track): music or any sound file, with its waveform. Move, trim, split and
   delete it like a video clip, with its own volume
+- **Instant exports with a subtitle track:** when nothing else changes the picture, the video and sound are
+  copied as they are and only the subtitle track is added, so even a 2 GB file saves in seconds at full quality.
+  The panel says when burning in will be slow and when Subtitle track would be instant
+- Files that don't store their length (some recordings and cut-off downloads) now open in the editor, and the
+  instant save is only used when the original's formats fit the chosen file type
 - **Drag and drop files** from File Explorer: drop a video or song anywhere to open it, drop it on a track to
   add it there (a video dropped on an audio track adds its sound), or drop a subtitle file to attach it. While
   editing, dropping elsewhere asks whether to open the file or add it to your edit. A hint shows what will happen
