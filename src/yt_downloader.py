@@ -378,7 +378,7 @@ def make_logo(px, scale=2):
 
 def build_icon_file(path):
     """Write a multi-size Windows .ico with each size drawn separately so small sizes stay crisp."""
-    sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
+    sizes = [16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 128, 256]  # exact fits for 100-200% scaling
     imgs = [make_logo(s, scale=1) for s in sizes]
     os.makedirs(os.path.dirname(path), exist_ok=True)
     imgs[-1].save(path, format="ICO", sizes=[(s, s) for s in sizes], append_images=imgs[:-1])

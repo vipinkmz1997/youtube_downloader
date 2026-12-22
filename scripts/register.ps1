@@ -23,6 +23,11 @@ foreach ($folder in $folders) {
     $link.Save()
 }
 
+# Give the shortcuts the app's ID so the taskbar uses the sharp .ico and pinning works.
+$links = $folders | ForEach-Object { Join-Path $_ 'YT Downloader.lnk' }
+& python (Join-Path $PSScriptRoot 'set_app_id.py') @links
+if ($LASTEXITCODE -ne 0) { throw 'Could not set the app ID on the shortcuts' }
+
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\YTDownloader'
 New-Item -Path $key -Force | Out-Null
 $values = @{
