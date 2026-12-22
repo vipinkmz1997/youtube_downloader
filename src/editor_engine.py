@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 
 from PIL import Image
@@ -27,6 +28,9 @@ QUALITY = {
     "MP3": ["320 kbps", "192 kbps", "128 kbps"],
 }
 GIF_FPS = 12
+TEXT_SUBS = {"subrip", "srt", "mov_text", "webvtt", "ass", "ssa", "text"}
+SUB_SIZES = {"Small": 15, "Medium": 19, "Large": 25}   # font size on libass's 288-line canvas
+SUB_MODES = ("Burn into picture", "Subtitle track")
 FADE_SECONDS = 1.5
 
 
@@ -74,6 +78,9 @@ def probe(path):
                     fps=_rate(video.get("avg_frame_rate")) or _rate(video.get("r_frame_rate")) or 30.0)
     if audio:
         info["audio_index"] = audio.get("index")
+    info["subs"] = [{"index": st.get("index"), "lang": (st.get("tags") or {}).get("language") or "",
+                     "title": (st.get("tags") or {}).get("title") or ""}
+                    for st in streams if st.get("codec_type") == "subtitle" and st.get("codec_name") in TEXT_SUBS]
     return info
 
 
@@ -153,6 +160,9 @@ def new_edit(info):
         "aspect": "Original", "cx": 0.5, "cy": 0.5, "rotate": 0, "mirror": False,
         "speed": 1.0, "volume": 1.0, "mute": False, "music_volume": 1.0, "fade_in": False, "fade_out": False,
         "brightness": 0, "contrast": 0, "saturation": 0,
+        # subtitles: None, or {"name", "cues": [[start, end, text], ...] in the original file's time,
+        # "mode": one of SUB_MODES, "size": one of SUB_SIZES, "offset": seconds}
+        "subs": None,
         "format": "MP4" if info["has_video"] else "MP3",
         "quality": QUALITY["MP4" if info["has_video"] else "MP3"][0],
     }
@@ -445,7 +455,7 @@ def is_fast(info, edit):
     if len(ranges) != 1 or len(edit["clips"]) != 1 or edit["clips"][0]["at"] > 0.001 or all_sound_clips(edit):
         return False
     c = edit["clips"][0]
-    if c.get("muted") or c.get("path", info["path"]) != info["path"] \
+    if edit.get("subs") or c.get("muted") or c.get("path", info["path"]) != info["path"] \
             or any(ln["clips"] for ln in edit.get("vtracks", [])):
         return False
     start = ranges[0][0]
@@ -518,6 +528,100 @@ def estimate_size(info, edit):
         v *= 0.75
     a = 160e3 if has_sound(info, edit) else 0
     return (v + a) / 8 * d
+
+
+# ------------------------------------------------------------------ subtitles
+_TAGS = re.compile(r"<[^>]+>|\{\\[^}]*\}")
+
+
+def _parse_srt(text):
+    cues = []
+    for block in re.split(r"\r?\n\s*\r?\n", text.strip()):
+        lines = [ln for ln in block.splitlines() if ln.strip()]
+        for n, ln in enumerate(lines):
+            m = re.match(r"\s*(\d+):(\d+):(\d+)[,.](\d+)\s*-->\s*(\d+):(\d+):(\d+)[,.](\d+)", ln)
+            if m:
+                v = [int(x) for x in m.groups()]
+                a = v[0] * 3600 + v[1] * 60 + v[2] + v[3] / 10 ** len(m.group(4))
+                b = v[4] * 3600 + v[5] * 60 + v[6] + v[7] / 10 ** len(m.group(8))
+                body = "\n".join(_TAGS.sub("", x).strip() for x in lines[n + 1:]).strip()
+                if body and b > a:
+                    cues.append([round(a, 3), round(b, 3), body.replace("\\N", "\n")])
+                break
+    cues.sort(key=lambda c: c[0])
+    return cues
+
+
+def read_subtitles(path, stream=None):
+    """Lines of a subtitle file (.srt, .vtt, .ass...) or of a subtitle stream inside a video, as
+    [[start, end, text], ...]. Raises ValueError when there is nothing readable."""
+    cmd = [tool("ffmpeg"), "-hide_banner", "-loglevel", "error", "-i", path]
+    if stream is not None:
+        cmd += ["-map", f"0:{stream}"]
+    cmd += ["-f", "srt", "-"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, creationflags=NO_WINDOW, timeout=120)
+    except (OSError, subprocess.TimeoutExpired):
+        raise ValueError("Couldn't read the subtitles.")
+    cues = _parse_srt(r.stdout.decode("utf-8", "replace"))
+    if not cues:
+        raise ValueError("No subtitle lines found in that file.")
+    return cues
+
+
+def timed_cues(info, edit):
+    """The subtitle lines placed on the edited timeline: each line follows the part of the original video
+    it belongs to (through trims, splits, moves, gaps and speed). [(start, end, text)] in output time."""
+    sub = edit.get("subs")
+    if not sub:
+        return []
+    off, sp, out = sub.get("offset", 0.0), edit["speed"], []
+    for c in edit["clips"]:
+        if c.get("path", info["path"]) != info["path"]:
+            continue
+        for a, b, text in sub["cues"]:
+            lo, hi = max(a + off, c["a"]), min(b + off, c["b"])
+            if hi - lo >= 0.05:
+                out.append((round(c["at"] + (lo - c["a"]) / sp, 3), round(c["at"] + (hi - c["a"]) / sp, 3), text))
+    out.sort(key=lambda c: c[0])
+    return out
+
+
+def cue_at(cues, T):
+    for a, b, text in cues:
+        if a <= T < b:
+            return text
+        if a > T:
+            break
+    return None
+
+
+_TEMP = []
+
+
+def _srt_file(cues):
+    """Write lines to a temporary .srt for ffmpeg (removed by cleanup())."""
+    def stamp(t):
+        ms = int(round(t * 1000))
+        return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
+    fd, path = tempfile.mkstemp(prefix="yt-editor-", suffix=".srt")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        for n, (a, b, text) in enumerate(cues, 1):
+            f.write(f"{n}\n{stamp(a)} --> {stamp(b)}\n{text}\n\n")
+    _TEMP.append(path)
+    return path
+
+
+def cleanup():
+    while _TEMP:
+        _remove(_TEMP.pop())
+
+
+def _burn_filter(path, size):
+    p = path.replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+    style = (f"FontName=Segoe UI,FontSize={SUB_SIZES.get(size, 19)},Bold=1,PrimaryColour=&H00FFFFFF,"
+             f"OutlineColour=&H00000000,BorderStyle=1,Outline=1.4,Shadow=0,MarginV=14")
+    return f"subtitles=filename='{p}':force_style='{style}'"
 
 
 # ------------------------------------------------------------------ building ffmpeg's command
@@ -707,6 +811,12 @@ def build_command(info, edit, out, preview=None, box=(960, 640)):
     want_a = main_snd or bool(sounds)
 
     maps = []
+    cues = timed_cues(info, edit) if want_v and fmt != "PREVIEW_V" else []
+    burn = bool(cues) and (fmt == "GIF" or edit["subs"].get("mode") == SUB_MODES[0])
+    sub_input = None
+    if cues and not burn:
+        inputs += ["-i", _srt_file(cues)]
+        sub_input = inputs.count("-i") - 1
     if want_v:
         vf = picture_filters(info, edit)
         if fmt == "PREVIEW_V":
@@ -715,13 +825,19 @@ def build_command(info, edit, out, preview=None, box=(960, 640)):
             g.append(f"{base}{','.join(vf)}[vout]")
         elif fmt == "GIF":
             tw, _ = _target_box(info, edit)
-            vf += [f"fps={GIF_FPS}", f"scale={tw}:-2:flags=lanczos", "split[g1][g2]"]
+            vf += [f"fps={GIF_FPS}", f"scale={tw}:-2:flags=lanczos"]
+            if burn:
+                vf.append(_burn_filter(_srt_file(cues), edit["subs"].get("size")))
+            vf.append("split[g1][g2]")
             g.append(f"{base}{','.join(vf)}")
             g.append("[g1]palettegen=stats_mode=diff[pal]")
             g.append("[g2][pal]paletteuse=dither=bayer:bayer_scale=4[vout]")
         else:
             tw, th = _target_box(info, edit)
-            vf += [f"scale={tw}:{th}:flags=lanczos", "format=yuv420p"]
+            vf.append(f"scale={tw}:{th}:flags=lanczos")
+            if burn:
+                vf.append(_burn_filter(_srt_file(cues), edit["subs"].get("size")))
+            vf.append("format=yuv420p")
             g.append(f"{base}{','.join(vf)}[vout]")
         maps += ["-map", "[vout]"]
     if want_a:
@@ -741,6 +857,12 @@ def build_command(info, edit, out, preview=None, box=(960, 640)):
         g.append(mix + ",".join(tail) + "[aout]")
         maps += ["-map", "[aout]"]
 
+    if sub_input is not None:
+        maps += ["-map", f"{sub_input}:0", "-c:s", "mov_text" if fmt == "MP4" else "webvtt",
+                 "-disposition:s:0", "default"]
+        lang = edit["subs"].get("lang")
+        if lang:
+            maps += ["-metadata:s:s:0", f"language={lang}"]
     cmd = head + inputs + ["-filter_complex", ";".join(g)] + maps
     if fmt == "PREVIEW_V":
         return cmd + ["-f", "rawvideo", "-"], out_dur

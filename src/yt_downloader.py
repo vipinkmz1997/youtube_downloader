@@ -431,6 +431,12 @@ def _draw_icon(name, rgba, px):
     elif name == "select_all":
         d.rounded_rectangle(P((10, 10), (90, 90)), radius=10 * k, outline=255, width=int(7 * k))
         d.rounded_rectangle(P((28, 34), (72, 66)), radius=4 * k, fill=255)
+    elif name == "cc":
+        d.rounded_rectangle(P((6, 18), (94, 82)), radius=12 * k, outline=255, width=int(8 * k))
+        line([(22, 42), (36, 42)], 8)
+        line([(46, 42), (78, 42)], 8)
+        line([(22, 60), (50, 60)], 8)
+        line([(60, 60), (78, 60)], 8)
     elif name == "close":
         line([(22, 22), (78, 78)], 12)
         line([(78, 22), (22, 78)], 12)
@@ -2439,6 +2445,37 @@ class App(ctk.CTk):
                             command=lambda k=key, v=var: self._ed_check(k, v)).pack(side="left", padx=(0, 14))
             self.ed_checks[key] = var
 
+        c = section("Subtitles")
+        c.grid_columnconfigure(1, weight=1)
+        self.ed_sub_status = ctk.CTkLabel(c, text="", font=self.F["body"], text_color=TEXT2, anchor="w",
+                                          justify="left", wraplength=250, height=20)
+        self.ed_sub_status.grid(row=1, column=0, columnspan=2, sticky="w", padx=16, pady=(0, 8))
+        br = ctk.CTkFrame(c, fg_color="transparent")
+        br.grid(row=2, column=0, columnspan=2, sticky="we", padx=12, pady=(0, 10))
+        br.grid_columnconfigure(2, weight=1)
+        self.ed_sub_add = self.ghost(br, "Add file", self.ed_add_subs, "plus", height=32,
+                                     tip="Attach a subtitle file: .srt, .vtt or .ass")
+        self.ed_sub_add.grid(row=0, column=0)
+        self.ed_sub_video = self.ghost(br, "From video", self.ed_use_video_subs, "video", height=32,
+                                       tip="Use the subtitles stored inside this video")
+        self.ed_sub_video.grid(row=0, column=1, padx=(8, 0))
+        self.ed_sub_remove = self.ghost(br, "", self.ed_remove_subs, "trash", height=32, color=MUTED,
+                                        tip="Remove the subtitles")
+        self.ed_sub_remove.grid(row=0, column=3)
+        self.ed_sub_mode = ctk.CTkSegmentedButton(c, values=list(editor_engine.SUB_MODES), height=32,
+                                                  font=self.F["small"],
+                                                  command=lambda v: self._ed_sub_set("mode", v))
+        self.ed_sub_mode.grid(row=3, column=0, columnspan=2, sticky="we", padx=12)
+        self.ed_sub_size = ctk.CTkSegmentedButton(c, values=list(editor_engine.SUB_SIZES), height=30,
+                                                  font=self.F["small"],
+                                                  command=lambda v: self._ed_sub_set("size", v))
+        self.ed_sub_size.grid(row=4, column=0, columnspan=2, sticky="we", padx=12, pady=(8, 10))
+        slider_row(c, 5, "Timing", -5, 5, 100, "sub_offset",
+                   lambda v: f"{v:+.1f} s" if abs(v) >= 0.05 else "0 s")
+        self.ed_sub_hint = ctk.CTkLabel(c, text="", font=self.F["small"], text_color=MUTED, height=18, anchor="w",
+                                        justify="left", wraplength=250)
+        self.ed_sub_hint.grid(row=7, column=0, columnspan=2, sticky="w", padx=16, pady=(0, 14))
+
         c = section("Look")
         c.grid_columnconfigure(1, weight=1)
         slider_row(c, 1, "Brightness", -100, 100, 40, "brightness", lambda v: f"{v:+.0f}" if v else "0")
@@ -2532,9 +2569,12 @@ class App(ctk.CTk):
             bits.append("sound only")
         bits.append(fmt_bytes(info["size"]))
         self.ed_sub.configure(text="   ·   ".join(bits))
+        self.ed_cues = []
         self._ed_sync_controls()
         self._ed_request_frame(0.0)
         self.after(50, self._ed_timeline_resized)
+        if info["has_video"] and info.get("subs"):
+            self._ed_load_video_subs(info["subs"][0], auto=True)
 
     # ---- frames
     def _ed_request_frame(self, t, path=None):
@@ -2639,6 +2679,29 @@ class App(ctk.CTk):
             cv.configure(cursor="fleur")
         else:
             cv.configure(cursor="arrow")
+        if box:
+            self._ed_draw_cue(cv, x0 + box[0], y0 + box[1], box[2] - box[0], box[3] - box[1])
+        else:
+            self._ed_draw_cue(cv, x0, y0, w, h)
+
+    def _ed_draw_cue(self, cv, x0, y0, w, h):
+        """The subtitle line at the playhead, drawn the way the export shows it."""
+        sub = self.ed.get("subs") if self.ed else None
+        if not sub or self.ed["format"] == "MP3":
+            return
+        text = editor_engine.cue_at(getattr(self, "ed_cues", []), self.ed_t)
+        if not text:
+            return
+        px = max(8, int(h * editor_engine.SUB_SIZES.get(sub.get("size"), 19) / 288 * 0.78))  # matches libass
+        font = (self.fonts["semi"], -px, "bold")
+        x, y = x0 + w / 2, y0 + h - h * 14 / 288
+        o = max(1, round(px / 12))
+        for dx in (-o, 0, o):
+            for dy in (-o, 0, o):
+                if dx or dy:
+                    cv.create_text(x + dx, y + dy, text=text, font=font, fill="#000000", anchor="s",
+                                   justify="center", width=w * 0.92)
+        cv.create_text(x, y, text=text, font=font, fill="#FFFFFF", anchor="s", justify="center", width=w * 0.92)
 
     def _ed_crop_press(self, e):
         if self.ed and editor_engine.crop_rect(self.ed_info, self.ed):
@@ -2662,6 +2725,8 @@ class App(ctk.CTk):
         return pair[1] if ctk.get_appearance_mode() == "Dark" else pair[0]
 
     def _ed_track_name(self, k):
+        if k == "s":
+            return "Subtitles"
         if k == "v":
             return "Video 1"
         return f"Video {int(k[1:]) + 1}" if k[0] == "v" else f"Audio {int(k[1:]) + 1}"
@@ -2671,7 +2736,8 @@ class App(ctk.CTk):
         E = editor_engine
         if not self.ed:
             return ["v", "a0"]
-        return list(reversed(E.video_keys(self.ed))) + [k for k in E.track_keys(self.ed) if k[0] == "a"]
+        subs = ["s"] if self.ed.get("subs") and self.ed_info["has_video"] else []
+        return list(reversed(E.video_keys(self.ed))) + subs + [k for k in E.track_keys(self.ed) if k[0] == "a"]
 
     def _ed_geo(self):
         """Pixel layout of the timeline canvas: a ruler, the tracks, and a row to add tracks."""
@@ -2679,7 +2745,7 @@ class App(ctk.CTk):
         g = {"sf": sf, "hw": int(150 * sf), "rh": int(20 * sf), "rows": {}}
         y = g["rh"] + int(4 * sf)
         for k in self._ed_row_order():
-            h = int((54 if k[0] == "v" else 40) * sf)
+            h = int({"v": 54, "s": 28}.get(k[0], 40) * sf)
             g["rows"][k] = (y, y + h)
             y += h + int(6 * sf)
         g["add"] = (y, y + int(22 * sf))
@@ -2794,6 +2860,8 @@ class App(ctk.CTk):
         mid = (y0 + y1) // 2
         r = 11 * sf
         x = g["hw"] - 12 * sf
+        if k == "s":
+            return {"remove": (x + 3 * sf, mid)}
         out = {}
         if k[0] == "a" or self.ed_info["has_video"]:
             out["add"] = (x, mid)
@@ -2843,10 +2911,27 @@ class App(ctk.CTk):
             cv.create_image(g["x0"] - 4 * sf, y0, image=ph, anchor="nw")
             mid = (y0 + y1) // 2
             is_v = k[0] == "v"
-            cv.create_image(8 * sf, mid, image=self._ed_icon_photo("video" if is_v else "music", int(13 * sf), muted),
-                            anchor="w")
+            cv.create_image(8 * sf, mid, image=self._ed_icon_photo(
+                "video" if is_v else "cc" if k == "s" else "music", int(13 * sf), muted), anchor="w")
             cv.create_text(26 * sf, mid, anchor="w", fill=self._ed_color(TEXT2), font=fsemi,
                            text=self._ed_track_name(k))
+            if k == "s":
+                bx, by = self._ed_header_buttons(k, g)["remove"]
+                rr = 8 * sf
+                cv.create_oval(bx - rr, by - rr, bx + rr, by + rr, outline="", fill=self._ed_color(HOVER))
+                cv.create_image(bx, by, image=self._ed_icon_photo("close", int(10 * sf), muted))
+                fill, ink = self._ed_color(AMBER_SOFT), self._ed_color(AMBER)
+                for a, b, text in getattr(self, "ed_cues", []):
+                    xa, xb = self._ed_x(a) + 1, self._ed_x(b) - 1
+                    if xb - xa < 2:
+                        xb = xa + 2
+                    cv.create_rectangle(xa, y0 + 3 * sf, xb, y1 - 3 * sf, fill=fill, outline=ink, width=1)
+                    room = int((xb - xa - 8 * sf) / (6.2 * sf))
+                    if room >= 4:
+                        first = text.split("\n")[0]
+                        cv.create_text(xa + 4 * sf, mid, anchor="w", fill=ink, font=font,
+                                       text=first if len(first) <= room else first[:room - 1] + "…")
+                continue
             ln = E.lane(self.ed, k)
             off = self.ed["mute"] if k == "v" else ln["mute"]
             for name, (bx, by) in self._ed_header_buttons(k, g).items():
@@ -2882,7 +2967,7 @@ class App(ctk.CTk):
             self.ed_add_links.append((kind, x, x + wtxt))
             x += wtxt + 22 * sf
         # clips (the one being dragged is drawn last, on top)
-        order = [(k, i) for k in self._ed_row_order() for i in range(len(E.track(self.ed, k)))]
+        order = [(k, i) for k in self._ed_row_order() if k != "s" for i in range(len(E.track(self.ed, k)))]
         if self.ed_drag and self.ed_drag[0] == "move" and (self.ed_drag[1], self.ed_drag[2]) in order:
             order.remove((self.ed_drag[1], self.ed_drag[2]))
             order.append((self.ed_drag[1], self.ed_drag[2]))
@@ -2951,6 +3036,8 @@ class App(ctk.CTk):
             if row:
                 self._ed_header_click(row, e.x, e.y, g)
             return
+        if row == "s":
+            row = None  # the subtitles lane only moves the playhead
         view = self._ed_view_len()
         pps = (g["x1"] - g["x0"]) / view
         E = editor_engine
@@ -2989,6 +3076,8 @@ class App(ctk.CTk):
                         ln = editor_engine.lane(self.ed, row)
                         ln["mute"] = not ln["mute"]
                         self._ed_changed()
+                elif row == "s":
+                    self.ed_remove_subs()
                 else:
                     self.ed_remove_track(row)
                 return
@@ -3091,7 +3180,7 @@ class App(ctk.CTk):
         E = editor_engine
         g = self._ed_geo()
         row = self._ed_row(e.y)
-        if not row or row == "add" or e.x < g["hw"]:
+        if not row or row in ("add", "s") or e.x < g["hw"]:
             return
         i = E.clip_at(self.ed, self._ed_T_at(e.x), row)
         if i is None:
@@ -3145,6 +3234,122 @@ class App(ctk.CTk):
         self._ed_timeline_resized()
         self._ed_changed()
         self.show_toast(f"Copied to {self._ed_track_name(key)}")
+
+    # ---- subtitles
+    LANGS = {"en": "English", "eng": "English", "hi": "Hindi", "hin": "Hindi", "es": "Spanish", "spa": "Spanish",
+             "fr": "French", "fre": "French", "fra": "French", "de": "German", "ger": "German", "deu": "German",
+             "pt": "Portuguese", "por": "Portuguese", "ja": "Japanese", "jpn": "Japanese", "ko": "Korean",
+             "kor": "Korean", "ar": "Arabic", "ara": "Arabic", "ru": "Russian", "rus": "Russian"}
+
+    def _sub_label(self, st):
+        lang = self.LANGS.get((st.get("lang") or "").lower(), st.get("lang") or "")
+        return st.get("title") or (f"{lang} subtitles in the video" if lang else "Subtitles in the video")
+
+    def _ed_sync_subs(self):
+        e, info = self.ed, self.ed_info
+        sub = e.get("subs")
+        on = info["has_video"]
+        if not on:
+            self.ed_sub_status.configure(text="This file has no picture, so it can't show subtitles.",
+                                         text_color=MUTED)
+        elif sub:
+            self.ed_sub_status.configure(text=f"{shorten(sub['name'], 34)}   ·   {len(sub['cues'])} lines",
+                                         text_color=TEXT2)
+        else:
+            self.ed_sub_status.configure(text="No subtitles yet. Add an .srt, .vtt or .ass file.", text_color=MUTED)
+        self.ed_sub_add.configure(state="normal" if on else "disabled")
+        if on and info.get("subs"):
+            self.ed_sub_video.grid()
+        else:
+            self.ed_sub_video.grid_remove()
+        if sub:
+            self.ed_sub_remove.grid()
+        else:
+            self.ed_sub_remove.grid_remove()
+        self.ed_sub_mode.set(sub.get("mode", editor_engine.SUB_MODES[0]) if sub else "")
+        self.ed_sub_mode.configure(state="normal" if sub else "disabled")
+        burn = bool(sub) and (sub.get("mode") == editor_engine.SUB_MODES[0] or e["format"] == "GIF")
+        self.ed_sub_size.set(sub.get("size", "Medium") if sub else "")
+        self.ed_sub_size.configure(state="normal" if burn else "disabled")
+
+    def _ed_sub_set(self, key, value):
+        if not self.ed or self.ed_syncing or not self.ed.get("subs"):
+            return
+        self._ed_push(None)
+        self.ed["subs"][key] = value
+        self._ed_sync_subs()
+        self._ed_changed()
+
+    def ed_add_subs(self):
+        if not self.ed or not self.ed_info["has_video"]:
+            return
+        path = filedialog.askopenfilename(
+            title="Add subtitles", initialdir=os.path.dirname(self.ed_info["path"]),
+            filetypes=[("Subtitle files", "*.srt *.vtt *.ass *.ssa"), ("All files", "*.*")])
+        if not path:
+            return
+        path = os.path.normpath(path)
+        tok = self.ed_token
+
+        def work():
+            try:
+                cues = editor_engine.read_subtitles(path)
+            except ValueError as e:
+                self.events.put(("ed_audio_error", tok, str(e)))
+                return
+            self.events.put(("ed_subs", tok, cues, os.path.basename(path), "", None, True))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def ed_use_video_subs(self):
+        streams = (self.ed_info or {}).get("subs") or []
+        if not streams:
+            return
+        if len(streams) == 1:
+            self._ed_load_video_subs(streams[0])
+            return
+        b = self.ed_sub_video
+        self.popup.show(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height(), [
+            {"label": self._sub_label(st), "icon": "cc", "command": lambda st=st: self._ed_load_video_subs(st)}
+            for st in streams])
+
+    def _ed_load_video_subs(self, st, auto=False):
+        tok, path = self.ed_token, self.ed_info["path"]
+        label = self._sub_label(st)
+
+        def work():
+            try:
+                cues = editor_engine.read_subtitles(path, st["index"])
+            except ValueError as e:
+                if not auto:
+                    self.events.put(("ed_audio_error", tok, str(e)))
+                return
+            # subtitles that were already in the video stay a track, as they were; ones you add get burned in
+            self.events.put(("ed_subs", tok, cues, label, st.get("lang") or "",
+                             editor_engine.SUB_MODES[1] if auto else None, not auto))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _ed_subs_added(self, cues, name, lang, mode, undoable):
+        if undoable:
+            self._ed_push(None)
+        old = self.ed.get("subs") or {}
+        self.ed["subs"] = {"name": name, "cues": cues, "lang": lang, "offset": 0.0,
+                           "mode": mode or old.get("mode") or editor_engine.SUB_MODES[0],
+                           "size": old.get("size") or "Medium"}
+        self._ed_sync_controls()
+        self._ed_timeline_resized()
+        if undoable:
+            self.show_toast(f"Subtitles added: {len(cues)} lines. They follow your cuts and moves.", 4000)
+
+    def ed_remove_subs(self):
+        if not self.ed or not self.ed.get("subs"):
+            return
+        self._ed_push(None)
+        self.ed["subs"] = None
+        self._ed_sync_controls()
+        self._ed_timeline_resized()
+        self.show_toast("Subtitles removed. Ctrl+Z brings them back.")
 
     # ---- clip actions
     def ed_split(self):
@@ -3393,16 +3598,20 @@ class App(ctk.CTk):
     def _ed_slider(self, key, v, label, fmt):
         if not self.ed or self.ed_syncing:
             return
+        if key == "sub_offset" and not self.ed.get("subs"):
+            return
         self._ed_push(key)
         if key == "speed":
             editor_engine.set_speed(self.ed, round(v * 4) / 4)
             self.ed_t = min(self.ed_t, editor_engine.timeline_end(self.ed))
         elif key in ("volume", "music_volume"):
             self.ed[key] = round(v) / 100
+        elif key == "sub_offset":
+            self.ed["subs"]["offset"] = round(v, 1)
         else:
             self.ed[key] = int(round(v))
         label.configure(text=fmt(v))
-        self._ed_changed(redraw_timeline=key == "speed")
+        self._ed_changed(redraw_timeline=key in ("speed", "sub_offset"))
 
     def _ed_check(self, key, var):
         if self.ed and not self.ed_syncing:
@@ -3438,15 +3647,17 @@ class App(ctk.CTk):
             for w in (self.ed_aspect, self.ed_rot_btn, self.ed_flip_btn):
                 w.configure(state="normal" if info["has_video"] else "disabled")
             for key, (s, label, fmt) in self.ed_sliders.items():
-                v = {"speed": e["speed"], "volume": e["volume"] * 100,
-                     "music_volume": e["music_volume"] * 100}.get(key, e.get(key, 0))
+                v = {"speed": e["speed"], "volume": e["volume"] * 100, "music_volume": e["music_volume"] * 100,
+                     "sub_offset": (e.get("subs") or {}).get("offset", 0.0)}.get(key, e.get(key, 0))
                 s.set(v)
                 label.configure(text=fmt(v))
                 look = key in ("brightness", "contrast", "saturation")
-                s.configure(state="disabled" if look and not info["has_video"] else "normal")
+                off = (look and not info["has_video"]) or (key == "sub_offset" and not e.get("subs"))
+                s.configure(state="disabled" if off else "normal")
             for key, var in self.ed_checks.items():
                 var.set(e[key])
             self.ed_sep_btn.configure(state="normal" if info["has_video"] and info["has_audio"] else "disabled")
+            self._ed_sync_subs()
             self.ed_format.set(e["format"])
             self.ed_quality.configure(values=editor_engine.QUALITY[e["format"]])
             self.ed_quality_var.set(e["quality"])
@@ -3460,6 +3671,19 @@ class App(ctk.CTk):
             return
         E = editor_engine
         L = E.timeline_end(e)
+        self.ed_cues = E.timed_cues(info, e) if info["has_video"] else []
+        sub = e.get("subs")
+        if sub and info["has_video"]:
+            mode = sub.get("mode")
+            self.ed_sub_hint.configure(text=(
+                "MP3 has no picture, so subtitles are left out." if e["format"] == "MP3" else
+                "GIFs can't hold a subtitle track, so they're burned in." if e["format"] == "GIF"
+                and mode != E.SUB_MODES[0] else
+                "Always shown, in any player or app." if mode == E.SUB_MODES[0] else
+                "Viewers can turn them on or off in their player.")
+                + " Lines follow your cuts and moves.")
+        else:
+            self.ed_sub_hint.configure(text="")
         self.ed_time.configure(text=f"{fmt_clock(self.ed_t)} / {fmt_clock(L)}")
         nv, na = len(e["clips"]), len(E.all_sound_clips(e))
         parts = [f"{nv} video clip{'s' if nv != 1 else ''}"] + ([f"{na} audio clip{'s' if na != 1 else ''}"] if na else [])
@@ -3627,6 +3851,7 @@ class App(ctk.CTk):
         self.ed_photo = ImageTk.PhotoImage(img)
         cv.delete("all")
         cv.create_image(cw // 2, ch // 2, image=self.ed_photo)
+        self._ed_draw_cue(cv, (cw - img.width) // 2, (ch - img.height) // 2, img.width, img.height)
 
     def _ed_kill_procs(self):
         for p in self.ed_procs:
@@ -4018,6 +4243,8 @@ class App(ctk.CTk):
                         self.ed_tiles_dirty = True
                     elif kind == "ed_video" and self.ed:
                         self._ed_video_added(*ev[2:])
+                    elif kind == "ed_subs" and self.ed:
+                        self._ed_subs_added(*ev[2:])
                 elif kind == "job_thumb":
                     job, img = ev[1], ev[2]
                     if job.widgets and job.widgets["thumb"].winfo_exists():
@@ -4103,6 +4330,7 @@ class App(ctk.CTk):
             self.update()
             self.after(50)
         self.save_unfinished()
+        editor_engine.cleanup()  # temporary subtitle files made for exports
         self.save_settings()
         self.thumb_pool.shutdown(wait=False, cancel_futures=True)
         self.destroy()

@@ -15,6 +15,11 @@
   after it). Drag a selected clip's edges to trim it
 - **Add audio** (the + on the audio track): music or any sound file, with its waveform. Move, trim, split and
   delete it like a video clip, with its own volume
+- **Subtitles:** attach an .srt, .vtt or .ass file, or use the subtitles already inside the video (kept
+  automatically, so edits no longer drop them). **Burn into picture** (always shown, in Small, Medium or Large) or
+  **Subtitle track** (viewers can turn it on or off). Every line follows your cuts, moves and speed changes, a
+  **Timing** slider fixes subtitles that are early or late, the preview shows the line at the playhead, and a
+  Subtitles lane on the timeline shows where each line appears
 - **Mute the video's own sound** with the speaker button on the video track, and mute any audio track the
   same way
 - **Right-click a clip** for Separate audio, Split at playhead, Copy to a new track and Delete clip, in a menu
