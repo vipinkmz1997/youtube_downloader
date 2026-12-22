@@ -146,8 +146,8 @@ def new_edit(info):
     return {
         # video track: pieces of the original file, each placed on the timeline at "at" seconds
         "clips": [{"a": 0.0, "b": info["duration"], "at": 0.0}],
-        # audio track: pieces of other sound files, placed the same way
-        "audio": [],
+        # audio tracks: each holds pieces of sound files (music, or the video's own separated sound)
+        "audio": [{"mute": False, "clips": []}],
         "aspect": "Original", "cx": 0.5, "cy": 0.5, "rotate": 0, "mirror": False,
         "speed": 1.0, "volume": 1.0, "mute": False, "music_volume": 1.0, "fade_in": False, "fade_out": False,
         "brightness": 0, "contrast": 0, "saturation": 0,
@@ -160,9 +160,14 @@ MIN_CLIP = 0.1
 AUDIO_RATE, AUDIO_LAYOUT = 48000, "stereo"
 
 
+def clip_speed(edit, c, t):
+    """Video clips follow the speed setting; a sound clip keeps the speed it was made with."""
+    return edit["speed"] if t == "v" else c.get("speed", 1.0)
+
+
 def clip_len(edit, c, track="v"):
-    """How long a clip lasts on the timeline. Video clips follow the speed setting."""
-    return (c["b"] - c["a"]) / (edit["speed"] if track == "v" else 1.0)
+    """How long a clip lasts on the timeline."""
+    return (c["b"] - c["a"]) / clip_speed(edit, c, track)
 
 
 def clip_end(edit, c, track="v"):
@@ -170,12 +175,40 @@ def clip_end(edit, c, track="v"):
 
 
 def track(edit, t):
-    return edit["clips"] if t == "v" else edit["audio"]
+    """The clip list of track t: "v" for video, "a0", "a1", ... for the audio tracks."""
+    return edit["clips"] if t == "v" else edit["audio"][int(t[1:])]["clips"]
+
+
+def track_keys(edit):
+    return ["v"] + [f"a{i}" for i in range(len(edit["audio"]))]
+
+
+def all_sound_clips(edit, audible_only=False):
+    """[(track key, clip)] for every clip on the audio tracks."""
+    return [(f"a{i}", c) for i, lane in enumerate(edit["audio"]) if not (audible_only and lane["mute"])
+            for c in lane["clips"]]
 
 
 def timeline_end(edit):
-    ends = [clip_end(edit, c, "v") for c in edit["clips"]] + [clip_end(edit, c, "a") for c in edit["audio"]]
+    ends = [clip_end(edit, c, t) for t in track_keys(edit) for c in track(edit, t)]
     return max(ends, default=0.0)
+
+
+def add_audio_track(edit):
+    edit["audio"].append({"mute": False, "clips": []})
+    return f"a{len(edit['audio']) - 1}"
+
+
+def separate_audio(edit, info):
+    """Put the video's own sound on a new audio track (one sound clip per video clip) and mute it on
+    the video track, so the two can be moved, trimmed and deleted on their own. Returns the track key."""
+    key = next((f"a{i}" for i, lane in enumerate(edit["audio"]) if not lane["clips"]), None) or add_audio_track(edit)
+    for c in edit["clips"]:
+        track(edit, key).append({"path": info["path"], "name": "Video sound", "a": c["a"], "b": c["b"],
+                                 "at": c["at"], "src_dur": info["duration"], "speed": edit["speed"]})
+    track(edit, key).sort(key=lambda c: c["at"])
+    edit["mute"] = True
+    return key
 
 
 def clip_at(edit, T, t="v"):
@@ -201,7 +234,7 @@ def split_at(edit, T, t="v", i=None):
     if i is None:
         return None
     c = track(edit, t)[i]
-    sp = edit["speed"] if t == "v" else 1.0
+    sp = clip_speed(edit, c, t)
     s = round(c["a"] + (T - c["at"]) * sp, 3)
     if s - c["a"] < MIN_CLIP or c["b"] - s < MIN_CLIP:
         return None
@@ -321,7 +354,7 @@ def is_fast(info, edit):
     """True when the export is only a trim that can copy the original data unchanged."""
     same_box = {"mp4": "MP4", "m4v": "MP4", "webm": "WEBM"}.get(info["ext"]) == edit["format"]
     ranges = keep_ranges(edit)
-    if len(ranges) != 1 or len(edit["clips"]) != 1 or edit["clips"][0]["at"] > 0.001 or edit["audio"]:
+    if len(ranges) != 1 or len(edit["clips"]) != 1 or edit["clips"][0]["at"] > 0.001 or all_sound_clips(edit):
         return False
     start = ranges[0][0]
     on_key = start < 0.02 or any(abs(k - start) < 0.02 for k in info.get("keyframes") or [])
@@ -335,9 +368,10 @@ def is_fast(info, edit):
 
 def problem(info, edit):
     """A reason the export can't run, or None."""
-    if not edit["clips"] and not edit["audio"]:
+    if not edit["clips"] and not all_sound_clips(edit):
         return "The timeline is empty. Press Undo (Ctrl+Z) to bring clips back."
-    if edit["format"] == "MP3" and not (video_sound(info, edit) and edit["clips"]) and not edit["audio"]:
+    if edit["format"] == "MP3" and not (video_sound(info, edit) and edit["clips"]) \
+            and not all_sound_clips(edit, True):
         return "MP3 needs sound. Unmute the video, add audio, or choose a video format."
     if edit["format"] != "MP3" and not info["has_video"]:
         return "This file has no picture. Export it as MP3."
@@ -391,7 +425,7 @@ def estimate_size(info, edit):
     v = min(ref, src_v * (w * h) / src_px) if src_v else ref
     if fmt == "WEBM":
         v *= 0.75
-    a = 160e3 if (video_sound(info, edit) or edit["audio"]) else 0
+    a = 160e3 if (video_sound(info, edit) or all_sound_clips(edit, True)) else 0
     return (v + a) / 8 * d
 
 
@@ -459,10 +493,10 @@ def from_time(edit, T):
     """A copy of the edit that starts at timeline time T (for previewing from the playhead)."""
     import copy
     e = copy.deepcopy(edit)
-    for t in ("v", "a"):
-        sp = e["speed"] if t == "v" else 1.0
+    for t in track_keys(e):
         keep = []
         for c in track(e, t):
+            sp = clip_speed(e, c, t)
             if clip_end(e, c, t) <= T + 0.05:
                 continue
             if c["at"] < T:
@@ -479,9 +513,9 @@ def from_time(edit, T):
 AFMT = f"aformat=sample_fmts=fltp:sample_rates={AUDIO_RATE}:channel_layouts={AUDIO_LAYOUT}"
 
 
-def build_command(info, edit, out, preview=False):
+def build_command(info, edit, out, preview=None, box=(960, 640)):
     """Return (ffmpeg command, expected output length in seconds).
-    With preview=True the result streams a quick, small version to stdout for the preview window."""
+    preview="video" streams small raw RGB frames (fitting box) to stdout; preview="audio" streams the sound."""
     ff = tool("ffmpeg")
     out_dur = output_duration(edit)
     head = [ff, "-hide_banner", "-loglevel", "error", "-nostats"] + ([] if preview else
@@ -498,10 +532,11 @@ def build_command(info, edit, out, preview=False):
             cmd += ["-movflags", "+faststart"]
         return cmd + [out], out_dur
 
-    fmt = "PREVIEW" if preview else edit["format"]
-    want_v = fmt != "MP3" and info["has_video"]
-    vsnd = fmt != "GIF" and video_sound(info, edit) and bool(ranges)
-    music = [] if fmt == "GIF" else [c for c in edit["audio"] if c["b"] - c["a"] >= 0.05]
+    fmt = {"video": "PREVIEW_V", "audio": "PREVIEW_A"}.get(preview, edit["format"])
+    want_v = fmt not in ("MP3", "PREVIEW_A") and info["has_video"]
+    vsnd = fmt not in ("GIF", "PREVIEW_V") and video_sound(info, edit) and bool(ranges)
+    music = [] if fmt in ("GIF", "PREVIEW_V") else [c for _, c in all_sound_clips(edit, True)
+                                                    if c["b"] - c["a"] >= 0.05]
     want_a = vsnd or bool(music)
 
     inputs, g = [], []
@@ -555,10 +590,9 @@ def build_command(info, edit, out, preview=False):
     maps = []
     if want_v:
         vf = picture_filters(info, edit)
-        if fmt == "PREVIEW":
-            w, h = _target_box(info, dict(edit, quality="Same as original", format="MP4"))
-            fit = min(1.0, 960 / max(w, 1), 640 / max(h, 1))
-            vf += [f"scale={int(w * fit) // 2 * 2}:{int(h * fit) // 2 * 2}", "format=yuv420p"]
+        if fmt == "PREVIEW_V":
+            pw, ph = preview_size(info, edit, box)
+            vf += [f"fps={PREVIEW_FPS}", f"scale={pw}:{ph}", "format=rgb24"]
             g.append(f"[vc]{','.join(vf)}[vout]")
         elif fmt == "GIF":
             tw, _ = _target_box(info, edit)
@@ -579,8 +613,10 @@ def build_command(info, edit, out, preview=False):
         for j, c in enumerate(music):
             idx = first_music + paths.index(c["path"])
             delay = int(round(c["at"] * 1000))
-            g.append(f"[{idx}:a:0]atrim=start={c['a']:.3f}:end={c['b']:.3f},asetpts=PTS-STARTPTS,{AFMT},"
-                     f"volume={edit['music_volume']:.2f},adelay={delay}:all=1[m{j}]")
+            tempo = "".join("," + x for x in _atempo(c.get("speed", 1.0))) if c.get("speed", 1.0) != 1.0 else ""
+            g.append(f"[{idx}:a:0]atrim=start={c['a']:.3f}:end={c['b']:.3f},asetpts=PTS-STARTPTS{tempo},{AFMT},"
+                     f"volume={edit['volume' if c['path'] == info['path'] else 'music_volume']:.2f},"
+                     f"adelay={delay}:all=1[m{j}]")
             parts.append(f"[m{j}]")
         mix = "".join(parts) + (f"amix=inputs={len(parts)}:duration=longest:normalize=0," if len(parts) > 1
                                 else "anull,")
@@ -589,11 +625,10 @@ def build_command(info, edit, out, preview=False):
         maps += ["-map", "[aout]"]
 
     cmd = head + inputs + ["-filter_complex", ";".join(g)] + maps
-    if fmt == "PREVIEW":
-        cmd += ["-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-crf", "26"]
-        if want_a:
-            cmd += ["-c:a", "pcm_s16le"]
-        return cmd + ["-f", "nut", "-"], out_dur
+    if fmt == "PREVIEW_V":
+        return cmd + ["-f", "rawvideo", "-"], out_dur
+    if fmt == "PREVIEW_A":
+        return cmd + ["-c:a", "pcm_s16le", "-f", "nut", "-"], out_dur
     if fmt == "MP4":
         cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]
         if want_a:
@@ -611,19 +646,32 @@ def build_command(info, edit, out, preview=False):
     return cmd + [out], out_dur
 
 
-def preview_commands(info, edit, T):
-    """(ffmpeg, ffplay) commands that play the timeline from time T with every edit, or None."""
-    fp = tool("ffplay")
-    if not fp:
-        return None
+PREVIEW_FPS = 25
+
+
+def preview_size(info, edit, box):
+    w, h = _target_box(info, dict(edit, quality="Same as original", format="MP4"))
+    fit = min(1.0, box[0] / max(w, 1), box[1] / max(h, 1))
+    return max(2, int(w * fit) // 2 * 2), max(2, int(h * fit) // 2 * 2)
+
+
+def preview_streams(info, edit, T, box):
+    """Commands to play the timeline from time T inside the app:
+    {"video": (ffmpeg cmd, width, height) or None, "audio": (ffmpeg cmd, ffplay cmd) or None, "length": s}.
+    The picture arrives as raw RGB frames at PREVIEW_FPS; the sound plays through ffplay with no window."""
     e = from_time(edit, T)
-    if not e["clips"] and not e["audio"]:
+    if not e["clips"] and not all_sound_clips(e):
         return None
-    render, _ = build_command(info, e, "-", preview=True)
-    play = [fp, "-hide_banner", "-loglevel", "error", "-autoexit", "-window_title", "Preview (Esc to close)"]
-    if not info["has_video"]:
-        play += ["-showmode", "1", "-x", "640", "-y", "200"]
-    return render, play + ["-i", "-"]
+    out = {"video": None, "audio": None, "length": timeline_end(e)}
+    if info["has_video"]:
+        cmd, _ = build_command(info, e, "-", preview="video", box=box)
+        out["video"] = (cmd, *preview_size(info, e, box))
+    fp = tool("ffplay")
+    if fp and ((video_sound(info, e) and e["clips"]) or all_sound_clips(e, True)):
+        cmd, _ = build_command(info, e, "-", preview="audio")
+        out["audio"] = (cmd, [fp, "-hide_banner", "-loglevel", "error", "-nodisp", "-autoexit",
+                              "-fflags", "nobuffer", "-i", "-"])
+    return out
 
 
 def waveform(path, per_second=50):

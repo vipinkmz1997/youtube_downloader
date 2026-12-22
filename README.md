@@ -35,8 +35,8 @@ menu and **Settings → Apps**. No administrator rights are needed.
 - **Batch links**, and YouTube links you copy are picked up automatically
 - **About 1,600 websites**, including Vimeo, X, Instagram, TikTok, Facebook, Reddit and SoundCloud.
   Copy-protected services such as Netflix and Spotify can't be downloaded.
-- **Editor:** a timeline to split, trim, move and reorder clips, add music on an audio track, mute the
-  video's sound, crop for Shorts and Reels, rotate, change speed and look, and export as MP4, WEBM, GIF or
+- **Editor:** a timeline to split, trim, move and reorder clips, separate the video's sound, add music on
+  several audio tracks, play and scrub through your edit, crop for Shorts and Reels, rotate, change speed and look, and export as MP4, WEBM, GIF or
   MP3. Your original file is never changed
 - Modern **dark and light** themes
 

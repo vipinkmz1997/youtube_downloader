@@ -2143,7 +2143,9 @@ class App(ctk.CTk):
         self.ed_token = 0
         self.ed_drag = None
         self.ed_sel = None
-        self.ed_gap = 0.0
+        self.ed_playing = False
+        self.ed_play_job = None
+        self.ed_resume = False
         self.ed_strip_photos = []
         self.ed_procs = []
         self.ed_waves = {}
@@ -2197,7 +2199,10 @@ class App(ctk.CTk):
         bar.grid_columnconfigure(4, weight=1)
         self.ghost(bar, "", lambda: self._ed_step(-1), "chev_left", height=34, tip="Previous frame  (Left arrow)"
                    ).grid(row=0, column=0)
-        self.soft(bar, "Play", self.ed_play, "play", height=34, width=84).grid(row=0, column=1, padx=6)
+        self.ed_play_btn = self.soft(bar, "Play", self.ed_play, "play", height=34, width=92)
+        self.ed_play_btn.grid(row=0, column=1, padx=6)
+        Tooltip(self.ed_play_btn, "Play or pause  (Space). Click or drag the timeline to jump anywhere.",
+                self.fonts["text"])
         self.ghost(bar, "", lambda: self._ed_step(1), "chev_right", height=34, tip="Next frame  (Right arrow)"
                    ).grid(row=0, column=2)
         self.ed_time = ctk.CTkLabel(bar, text="0:00.0 / 0:00.0", font=self.F["body_semi"], text_color=TEXT2)
@@ -2276,7 +2281,11 @@ class App(ctk.CTk):
         slider_row(c, 3, "Video sound", 0, 200, 20, "volume", lambda v: f"{v:.0f}%")
         slider_row(c, 5, "Added audio", 0, 200, 20, "music_volume", lambda v: f"{v:.0f}%")
         cb = ctk.CTkFrame(c, fg_color="transparent")
-        cb.grid(row=7, column=0, columnspan=2, sticky="w", padx=14, pady=(0, 14))
+        cb.grid(row=7, column=0, columnspan=2, sticky="w", padx=14, pady=(0, 10))
+        self.ed_sep_btn = self.ghost(c, "Separate audio", self.ed_separate_audio, "music", height=32,
+                                     tip="Move the video's sound onto its own audio track, so you can\n"
+                                         "move, trim or delete it apart from the picture")
+        self.ed_sep_btn.grid(row=8, column=0, columnspan=2, sticky="w", padx=12, pady=(0, 14))
         self.ed_checks = {}
         for key, text in (("mute", "Mute video"), ("fade_in", "Fade in"), ("fade_out", "Fade out")):
             var = tk.BooleanVar()
@@ -2442,6 +2451,9 @@ class App(ctk.CTk):
             cv.create_text(cw // 2, ch // 2 + 14, text="Exports as black. Added audio still plays here.",
                            fill="#8B93A1", font=(self.fonts["text"], 10))
             return
+        if self.ed_playing and getattr(self, "ed_play_img", None) is not None:
+            self._ed_draw_playing()
+            return
         if self.ed_frame is None:
             cv.create_text(cw // 2, ch // 2, text="Loading…", fill="#8B93A1", font=(self.fonts["text"], 11))
             return
@@ -2489,20 +2501,22 @@ class App(ctk.CTk):
         self.ed["cy"] = min(max(cy + (e.y - y) / h, hy), 1 - hy)
         self._ed_draw_preview()
 
-    # ---- timeline: a video track and an audio track. Clips sit where you put them; empty space is a gap.
+    # ---- timeline: one video track and any number of audio tracks. Clips sit where you put them.
     def _ed_color(self, pair):
         return pair[1] if ctk.get_appearance_mode() == "Dark" else pair[0]
 
     def _ed_geo(self):
-        """Pixel layout of the timeline canvas."""
+        """Pixel layout of the timeline canvas: a ruler, the tracks, and an "add track" row."""
         sf = ctk.ScalingTracker.get_widget_scaling(self)
-        g = {"sf": sf, "hw": int(96 * sf), "rh": int(20 * sf), "vh": int(58 * sf), "ah": int(42 * sf),
-             "gap": int(8 * sf)}
-        g["v0"] = g["rh"] + int(4 * sf)
-        g["v1"] = g["v0"] + g["vh"]
-        g["a0"] = g["v1"] + g["gap"]
-        g["a1"] = g["a0"] + g["ah"]
-        g["h"] = g["a1"] + int(4 * sf)
+        g = {"sf": sf, "hw": int(132 * sf), "rh": int(20 * sf), "rows": {}}
+        y = g["rh"] + int(4 * sf)
+        keys = editor_engine.track_keys(self.ed) if self.ed else ["v", "a0"]
+        for k in keys:
+            h = int((58 if k == "v" else 40) * sf)
+            g["rows"][k] = (y, y + h)
+            y += h + int(6 * sf)
+        g["add"] = (y, y + int(22 * sf))
+        g["h"] = g["add"][1] + int(4 * sf)
         g["x0"] = g["hw"] + int(6 * sf)
         g["x1"] = max(self.ed_tl.winfo_width() - int(12 * sf), g["x0"] + 10)
         return g
@@ -2532,10 +2546,10 @@ class App(ctk.CTk):
             self.ed_tile_n = n
             self.ed_tiles = {}
             tok, path, dur = self.ed_token, self.ed_info["path"], self.ed_info["duration"]
-            th = g["vh"] - 6
+            y0, y1 = g["rows"]["v"]
 
             def one(i):
-                img = editor_engine.grab_frame(path, (i + 0.5) * dur / n, height=th * 2)
+                img = editor_engine.grab_frame(path, (i + 0.5) * dur / n, height=(y1 - y0) * 2)
                 self.events.put(("ed_tile", tok, n, i, img))
 
             for i in range(n):
@@ -2560,7 +2574,7 @@ class App(ctk.CTk):
 
     def _ed_clip_image(self, t, c, w, h):
         """Picture for one clip: film frames for video, a waveform for sound."""
-        info, e = self.ed_info, self.ed
+        info = self.ed_info
         if t == "v" and info["has_video"]:
             img = Image.new("RGB", (w, h), _hex_rgba(self._ed_color(INPUT))[:3])
             n, dur = self.ed_tile_n, info["duration"]
@@ -2576,13 +2590,12 @@ class App(ctk.CTk):
                     left = (t2.width - slot) // 2
                     img.paste(t2.crop((left, (t2.height - h) // 2, left + slot, (t2.height - h) // 2 + h)), (sx, 0))
             return img
-        # sound: soft accent block with the real waveform
+        # sound: soft accent block with the real waveform, and a strip on top for the name
         img = Image.new("RGB", (w, h), _hex_rgba(self._ed_color(ACCENT_SOFT))[:3])
-        path = c.get("path") or info["path"]
-        peaks = self.ed_waves.get(path) or []
+        peaks = self.ed_waves.get(c.get("path") or info["path"]) or []
         d = ImageDraw.Draw(img)
         col = _hex_rgba(self._ed_color(ACCENT))[:3]
-        top = int(15 * ctk.ScalingTracker.get_widget_scaling(self)) if t == "a" else 0  # room for the name
+        top = int(15 * ctk.ScalingTracker.get_widget_scaling(self)) if t != "v" else 0
         mid = top + (h - top) // 2
         span = c["b"] - c["a"]
         for x in range(0, w, 2):
@@ -2605,14 +2618,14 @@ class App(ctk.CTk):
         if not self.ed:
             return
         g = self._ed_geo()
-        w = cv.winfo_width()
-        if w < g["x0"] + 20:
+        if int(cv.cget("height")) != g["h"]:
+            cv.configure(height=g["h"])
+        if cv.winfo_width() < g["x0"] + 20:
             return
-        sf = g["sf"]
+        E, sf = editor_engine, g["sf"]
         muted, faint, acc = self._ed_color(MUTED), self._ed_color(FAINT), self._ed_color(ACCENT)
         lane = self._ed_color(INPUT)
-        font = (self.fonts["text"], 9)
-        fsemi = (self.fonts["semi"], 10)
+        font, fsemi = (self.fonts["text"], 9), (self.fonts["semi"], 10)
         # ruler
         view = self._ed_view_len()
         step = next(s for s in (0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200)
@@ -2624,128 +2637,182 @@ class App(ctk.CTk):
             cv.create_text(x + 3 * sf, g["rh"] - 8 * sf, text=fmt_clock(t, step < 1), anchor="sw", fill=faint,
                            font=font)
             t += step
-        # lanes and headers
+        # tracks: lane, name, mute button, and + on audio tracks
         self.ed_strip_photos = []
-        for key, y0, y1, label, icon in (("v", g["v0"], g["v1"], "Video", "video"),
-                                         ("a", g["a0"], g["a1"], "Audio", "music")):
-            lane_img = self._ed_round(Image.new("RGB", (int(g["x1"] - g["x0"] + 8 * sf), y1 - y0),
-                                                _hex_rgba(lane)[:3]), int(8 * sf), card)
-            ph = ImageTk.PhotoImage(lane_img)
+        r, bx = 11 * sf, g["hw"] - 12 * sf
+        for k, (y0, y1) in g["rows"].items():
+            img = self._ed_round(Image.new("RGB", (int(g["x1"] - g["x0"] + 8 * sf), y1 - y0), _hex_rgba(lane)[:3]),
+                                 int(8 * sf), card)
+            ph = ImageTk.PhotoImage(img)
             self.ed_strip_photos.append(ph)
             cv.create_image(g["x0"] - 4 * sf, y0, image=ph, anchor="nw")
             mid = (y0 + y1) // 2
-            cv.create_image(10 * sf, mid, image=self._ed_icon_photo(icon, int(14 * sf), muted), anchor="w")
-            cv.create_text(30 * sf, mid, text=label, anchor="w", fill=self._ed_color(TEXT2), font=fsemi)
-        # header buttons: mute video sound, add audio
-        bx = g["hw"] - 14 * sf
-        vm = (g["v0"] + g["v1"]) // 2
-        am = (g["a0"] + g["a1"]) // 2
-        r = 12 * sf
-        if self.ed_info["has_audio"]:
-            muted_on = self.ed["mute"]
-            cv.create_oval(bx - r, vm - r, bx + r, vm + r, fill=self._ed_color(RED_SOFT if muted_on else HOVER),
-                           outline="")
-            cv.create_image(bx, vm, image=self._ed_icon_photo("speaker_off" if muted_on else "speaker",
-                                                             int(14 * sf),
-                                                             self._ed_color(RED if muted_on else TEXT2)))
-        cv.create_oval(bx - r, am - r, bx + r, am + r, fill=self._ed_color(ACCENT_SOFT), outline="")
-        cv.create_image(bx, am, image=self._ed_icon_photo("plus", int(13 * sf), self._ed_color(ACCENT_TEXT)))
-        if not self.ed["audio"]:
-            cv.create_text(g["x0"] + 10 * sf, am, anchor="w", fill=faint, font=font,
-                           text="Click + to add music or another sound")
+            is_v = k == "v"
+            cv.create_image(8 * sf, mid, image=self._ed_icon_photo("video" if is_v else "music", int(13 * sf), muted),
+                            anchor="w")
+            cv.create_text(26 * sf, mid, anchor="w", fill=self._ed_color(TEXT2), font=fsemi,
+                           text="Video" if is_v else f"Audio {int(k[1:]) + 1}")
+            off = self.ed["mute"] if is_v else self.ed["audio"][int(k[1:])]["mute"]
+            if not is_v or self.ed_info["has_audio"]:
+                sx = bx - (2 * r + 4 * sf if not is_v else 0)
+                cv.create_oval(sx - r, mid - r, sx + r, mid + r, outline="",
+                               fill=self._ed_color(RED_SOFT if off else HOVER))
+                cv.create_image(sx, mid, image=self._ed_icon_photo("speaker_off" if off else "speaker", int(13 * sf),
+                                                                   self._ed_color(RED if off else TEXT2)))
+            if not is_v:
+                cv.create_oval(bx - r, mid - r, bx + r, mid + r, fill=self._ed_color(ACCENT_SOFT), outline="")
+                cv.create_image(bx, mid, image=self._ed_icon_photo("plus", int(12 * sf), self._ed_color(ACCENT_TEXT)))
+                if not E.track(self.ed, k):
+                    tip = "Empty track. Click + to add music or a sound"
+                    if self.ed_info["has_audio"] and self.ed_info["has_video"] and not self.ed["mute"] \
+                            and self.ed["clips"]:
+                        cv.create_text(g["x0"] + 10 * sf, mid, anchor="w", fill=faint, font=font,
+                                       text=tip + ", or")
+                        tx = g["x0"] + 10 * sf + tkfont.Font(font=font).measure(tip + ", or ") + 2
+                        cv.create_text(tx, mid, anchor="w", fill=self._ed_color(ACCENT_TEXT), font=fsemi,
+                                       text="separate the video's sound", tags=("sephint",))
+                        cv.tag_bind("sephint", "<ButtonRelease-1>", lambda e: self.ed_separate_audio())
+                        cv.tag_bind("sephint", "<Enter>", lambda e: cv.configure(cursor="hand2"))
+                    else:
+                        cv.create_text(g["x0"] + 10 * sf, mid, anchor="w", fill=faint, font=font, text=tip)
+            if off and not is_v:
+                cv.create_text(g["x1"] - 6 * sf, y0 + 3 * sf, anchor="ne", fill=self._ed_color(RED), font=font,
+                               text="Muted")
+        ay0, ay1 = g["add"]
+        cv.create_text(8 * sf, (ay0 + ay1) // 2, anchor="w", fill=self._ed_color(ACCENT_TEXT), font=fsemi,
+                       text="+  Add audio track")
         # clips (the one being dragged is drawn last, on top)
-        order = [("v", i) for i in range(len(self.ed["clips"]))] + [("a", i) for i in range(len(self.ed["audio"]))]
-        if self.ed_drag and self.ed_drag[0] == "move":
-            dragged = (self.ed_drag[1], self.ed_drag[2])
-            order.remove(dragged)
-            order.append(dragged)
-        for t, i in order:
-            c = editor_engine.track(self.ed, t)[i]
-            y0, y1 = (g["v0"], g["v1"]) if t == "v" else (g["a0"], g["a1"])
+        order = [(k, i) for k in E.track_keys(self.ed) for i in range(len(E.track(self.ed, k)))]
+        if self.ed_drag and self.ed_drag[0] == "move" and (self.ed_drag[1], self.ed_drag[2]) in order:
+            order.remove((self.ed_drag[1], self.ed_drag[2]))
+            order.append((self.ed_drag[1], self.ed_drag[2]))
+        for k, i in order:
+            c = E.track(self.ed, k)[i]
+            y0, y1 = g["rows"][k]
             xa = int(self._ed_x(c["at"])) + 1
-            xb = int(self._ed_x(editor_engine.clip_end(self.ed, c, t))) - 1
+            xb = int(self._ed_x(E.clip_end(self.ed, c, k))) - 1
             cw = max(xb - xa, 3)
-            img = self._ed_round(self._ed_clip_image(t, c, cw, y1 - y0), int(6 * sf), lane)
+            img = self._ed_round(self._ed_clip_image(k, c, cw, y1 - y0), int(6 * sf), lane)
             ph = ImageTk.PhotoImage(img)
             self.ed_strip_photos.append(ph)
             cv.create_image(xa, y0, image=ph, anchor="nw")
-            if t == "a":
-                cv.create_text(xa + 6 * sf, y0 + 3 * sf, anchor="nw", text=shorten(c.get("name", ""), 40),
+            if k != "v":
+                cv.create_text(xa + 6 * sf, y0 + 2 * sf, anchor="nw", text=shorten(c.get("name", ""), 40),
                                fill=self._ed_color(ACCENT_TEXT), font=font)
-            if self.ed_sel == (t, i):
+            if self.ed_sel == (k, i):
                 cv.create_rectangle(xa, y0 - 1, xa + cw, y1 + 1, outline=acc, width=max(2, int(2.5 * sf)))
                 for x in (xa, xa + cw):
                     cv.create_rectangle(x - 4 * sf, y0 - 1, x + 4 * sf, y1 + 1, fill=acc, outline="")
                     cv.create_line(x, (y0 + y1) / 2 - 7 * sf, x, (y0 + y1) / 2 + 7 * sf, fill="#FFFFFF", width=2)
+        self._ed_draw_playhead()
+
+    def _ed_draw_playhead(self):
+        """Move only the playhead (cheap: used while playing and scrubbing)."""
+        cv = self.ed_tl
+        cv.delete("ph")
+        if not self.ed:
+            return
+        g = self._ed_geo()
+        sf, col = g["sf"], self._ed_color(TEXT)
+        last = list(g["rows"].values())[-1][1]
         xp = self._ed_x(self.ed_t)
-        cv.create_line(xp, g["rh"] - 2, xp, g["a1"] + 2, fill=self._ed_color(TEXT), width=2)
+        cv.create_line(xp, g["rh"] - 2, xp, last + 2, fill=col, width=2, tags=("ph",))
         cv.create_polygon(xp - 6 * sf, g["rh"] - 9 * sf, xp + 6 * sf, g["rh"] - 9 * sf, xp, g["rh"],
-                          fill=self._ed_color(TEXT), outline="")
+                          fill=col, outline="", tags=("ph",))
 
     def _ed_row(self, y):
         g = self._ed_geo()
-        if g["v0"] <= y <= g["v1"]:
-            return "v"
-        if g["a0"] <= y <= g["a1"]:
-            return "a"
+        for k, (y0, y1) in g["rows"].items():
+            if y0 <= y <= y1:
+                return k
+        if g["add"][0] <= y <= g["add"][1]:
+            return "add"
         return None
 
     def _ed_tl_press(self, e):
         if not self.ed:
             return
         self.ed_tl.focus_set()
+        self.ed_resume = self.ed_playing
+        if self.ed_playing:
+            self._ed_stop_playback(show_frame=False)
         g = self._ed_geo()
         row = self._ed_row(e.y)
+        if row == "add":
+            if e.x < g["hw"] + 60 * g["sf"]:
+                self.ed_new_track()
+            return
         if e.x < g["hw"]:
-            if row == "v" and self.ed_info["has_audio"] and e.x > g["hw"] - 30 * g["sf"]:
-                self.ed_toggle_video_sound()
-            elif row == "a" and e.x > g["hw"] - 30 * g["sf"]:
-                self.ed_add_audio()
+            if row:
+                self._ed_header_click(row, e.x, g)
             return
         view = self._ed_view_len()
         pps = (g["x1"] - g["x0"]) / view
-        if row and self.ed_sel and self.ed_sel[0] == row and self.ed_sel[1] < len(editor_engine.track(self.ed, row)):
+        E = editor_engine
+        if row and self.ed_sel and self.ed_sel[0] == row and self.ed_sel[1] < len(E.track(self.ed, row)):
             i = self.ed_sel[1]
-            c = editor_engine.track(self.ed, row)[i]
-            for side, x in (("left", self._ed_x(c["at"])), ("right", self._ed_x(editor_engine.clip_end(self.ed, c, row)))):
+            c = E.track(self.ed, row)[i]
+            for side, x in (("left", self._ed_x(c["at"])), ("right", self._ed_x(E.clip_end(self.ed, c, row)))):
                 if abs(e.x - x) <= 8 * g["sf"]:
                     self._ed_push(None)
                     self.ed_drag = (side, row, i, dict(c), e.x, pps, view)
                     return
         T = self._ed_T_at(e.x)
-        i = editor_engine.clip_at(self.ed, T, row) if row else None
+        i = E.clip_at(self.ed, T, row) if row else None
         if i is not None:
             self.ed_sel = (row, i)
-            self.ed_drag = ("press", row, i, e.x, editor_engine.track(self.ed, row)[i]["at"], pps, view)
+            self.ed_drag = ("press", row, i, e.x, E.track(self.ed, row)[i]["at"], pps, view)
         else:
             if row:
                 self.ed_sel = None
             self.ed_drag = ("seek",)
         self._ed_seek(T)
 
+    def _ed_header_click(self, row, x, g):
+        r = 11 * g["sf"]
+        bx = g["hw"] - 12 * g["sf"]
+        if row == "v":
+            if abs(x - bx) <= r + 3:
+                self.ed_toggle_video_sound()
+            return
+        if abs(x - bx) <= r + 3:
+            self.ed_add_audio(row)
+        elif abs(x - (bx - 2 * r - 4 * g["sf"])) <= r + 3:
+            self._ed_push(None)
+            lane = self.ed["audio"][int(row[1:])]
+            lane["mute"] = not lane["mute"]
+            self._ed_changed()
+
     def _ed_tl_move(self, e):
         if not self.ed or not self.ed_drag:
             return
         kind = self.ed_drag[0]
+        E = editor_engine
         if kind == "seek":
-            self._ed_seek(self._ed_T_at(e.x))
+            self._ed_seek(self._ed_T_at(e.x), light=True)
             return
         if kind == "press":
             _, row, i, x0, at0, pps, view = self.ed_drag
-            if abs(e.x - x0) < 5:
+            if abs(e.x - x0) < 5 and self._ed_row(e.y) == row:
                 return
             self._ed_push(None)
             self.ed_drag = ("move", row, i, x0, at0, pps, view)
             kind = "move"
-        E = editor_engine
         if kind == "move":
-            _, row, i, x0, at0, pps, _ = self.ed_drag
+            _, row, i, x0, at0, pps, view = self.ed_drag
+            target = self._ed_row(e.y)
+            if row != "v" and target and target not in ("v", "add") and target != row:
+                c = E.track(self.ed, row).pop(i)  # sound clips can move to another audio track
+                E.track(self.ed, target).append(c)
+                row, i = target, len(E.track(self.ed, target)) - 1
+                self.ed_drag = ("move", row, i, x0, at0, pps, view)
+                self.ed_sel = (row, i)
             E.track(self.ed, row)[i]["at"] = max(0.0, at0 + (e.x - x0) / pps)
             self._ed_draw_timeline()
             return
         side, row, i, c0, x0, pps, _ = self.ed_drag
         c = E.track(self.ed, row)[i]
-        sp = self.ed["speed"] if row == "v" else 1.0
+        sp = E.clip_speed(self.ed, c, row)
         before, after = E.neighbours(self.ed, i, row)
         dT = (e.x - x0) / pps
         if side == "left":
@@ -2754,8 +2821,7 @@ class App(ctk.CTk):
             self.ed_t, show = c["at"], c["a"]
         else:
             src_max = self.ed_info["duration"] if row == "v" else c0.get("src_dur", c0["b"])
-            b = c0["b"] + dT * sp
-            b = min(b, src_max, c0["a"] + (after - c0["at"]) * sp)
+            b = min(c0["b"] + dT * sp, src_max, c0["a"] + (after - c0["at"]) * sp)
             c["b"] = round(max(b, c0["a"] + E.MIN_CLIP), 3)
             self.ed_t, show = E.clip_end(self.ed, c, row) - 0.02, c["b"] - 0.05
         if row == "v":
@@ -2766,19 +2832,21 @@ class App(ctk.CTk):
     def _ed_tl_release(self, e):
         drag = self.ed_drag
         self.ed_drag = None
-        if not drag or not self.ed:
-            return
-        if drag[0] == "move":
-            row = drag[1]
-            self.ed_sel = (row, editor_engine.place(self.ed, drag[2], row, pointer=self._ed_T_at(e.x)))
-            self._ed_seek(self.ed_t)
-            self._ed_changed()
-        elif drag[0] in ("left", "right"):
-            self._ed_changed()
-        elif drag[0] == "press":
-            self._ed_draw_timeline()
+        if drag and self.ed:
+            if drag[0] == "move":
+                row = drag[1]
+                self.ed_sel = (row, editor_engine.place(self.ed, drag[2], row, pointer=self._ed_T_at(e.x)))
+                self._ed_seek(self.ed_t)
+                self._ed_changed()
+            elif drag[0] in ("left", "right"):
+                self._ed_changed()
+            else:
+                self._ed_draw_timeline()
+        if getattr(self, "ed_resume", False):
+            self.ed_resume = False
+            self._ed_start_playback()
 
-    def _ed_seek(self, T, changed=False):
+    def _ed_seek(self, T, changed=False, light=False):
         E = editor_engine
         self.ed_t = min(max(T, 0.0), max(E.timeline_end(self.ed), 0.0))
         src = E.source_time(self.ed, self.ed_t)
@@ -2788,10 +2856,15 @@ class App(ctk.CTk):
         else:
             self._ed_draw_preview()
         self._ed_update_info()
-        self._ed_draw_timeline()
+        if light:
+            self._ed_draw_playhead()
+        else:
+            self._ed_draw_timeline()
 
     def _ed_step(self, n):
         if self.ed:
+            if self.ed_playing:
+                self._ed_stop_playback(show_frame=False)
             self._ed_seek(self.ed_t + n / max(self.ed_info["fps"], 1))
 
     def _ed_key(self, fn):
@@ -2813,10 +2886,9 @@ class App(ctk.CTk):
             c = E.track(self.ed, sel[0])[sel[1]]
             if c["at"] < self.ed_t < E.clip_end(self.ed, c, sel[0]):
                 done = E.split_at(self.ed, self.ed_t, sel[0], sel[1])
-        if done is None and (not sel or sel[0] == "v"):
-            done = E.split_at(self.ed, self.ed_t, "v")
-        if done is None:
-            done = E.split_at(self.ed, self.ed_t, "a")
+        for k in E.track_keys(self.ed):
+            if done is None and (not sel or k == "v" or sel[0] == k):
+                done = E.split_at(self.ed, self.ed_t, k)
         if done is None:
             self.ed_undo.pop()
             self.show_toast("Move the playhead onto a clip, away from its edges, then click Split")
@@ -2846,7 +2918,7 @@ class App(ctk.CTk):
         self.ed_sel = None
         self._ed_seek(self.ed_t)
         self._ed_changed()
-        self.show_toast("Gaps closed on the " + ("video" if t == "v" else "audio") + " track")
+        self.show_toast("Gaps closed on the " + ("video track" if t == "v" else f"Audio {int(t[1:]) + 1} track"))
 
     def ed_toggle_video_sound(self):
         if not self.ed or not self.ed_info["has_audio"]:
@@ -2856,7 +2928,47 @@ class App(ctk.CTk):
         self._ed_sync_controls()
         self.show_toast("Video sound muted" if self.ed["mute"] else "Video sound on")
 
-    def ed_add_audio(self):
+    def ed_separate_audio(self):
+        if not self.ed:
+            return
+        info = self.ed_info
+        if not (info["has_audio"] and info["has_video"]):
+            self.show_toast("This file has no separate picture and sound to pull apart")
+            return
+        if not self.ed["clips"]:
+            self.show_toast("There are no video clips on the timeline")
+            return
+        if self.ed["mute"] and any(c.get("name") == "Video sound" for _, c in editor_engine.all_sound_clips(self.ed)):
+            self.show_toast("The video's sound is already on its own track")
+            return
+        self._ed_push(None)
+        key = editor_engine.separate_audio(self.ed, info)
+        self.ed_waves.setdefault(info["path"], [])
+        if not self.ed_waves[info["path"]]:
+            tok, path = self.ed_token, info["path"]
+
+            def work():
+                self.ed_waves[path] = editor_engine.waveform(path)
+                self.events.put(("ed_refresh", tok))
+
+            threading.Thread(target=work, daemon=True).start()
+        self.ed_sel = None
+        self._ed_sync_controls()
+        self._ed_timeline_resized()
+        self.show_toast(f"The video's sound is now on Audio {int(key[1:]) + 1}. Move, trim or delete it on its own.",
+                        5000)
+
+    def ed_new_track(self):
+        if not self.ed:
+            return
+        if len(self.ed["audio"]) >= 6:
+            self.show_toast("Up to 6 audio tracks")
+            return
+        self._ed_push(None)
+        editor_engine.add_audio_track(self.ed)
+        self._ed_timeline_resized()
+
+    def ed_add_audio(self, key="a0"):
         if not self.ed:
             return
         path = filedialog.askopenfilename(
@@ -2876,21 +2988,23 @@ class App(ctk.CTk):
             except Exception as e:  # noqa: BLE001
                 self.events.put(("ed_audio_error", tok, clean_err(e)))
                 return
-            self.events.put(("ed_audio", tok, path, info["duration"], at))
-            if path not in self.ed_waves:
+            self.events.put(("ed_audio", tok, path, info["duration"], at, key))
+            if not self.ed_waves.get(path):
                 self.ed_waves[path] = editor_engine.waveform(path)
                 self.events.put(("ed_refresh", tok))
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _ed_audio_added(self, path, dur, at):
+    def _ed_audio_added(self, path, dur, at, key="a0"):
         self._ed_push(None)
-        self.ed["audio"].append({"path": path, "name": os.path.basename(path), "a": 0.0, "b": round(dur, 3),
-                                 "at": round(at, 3), "src_dur": dur})
-        i = editor_engine.place(self.ed, len(self.ed["audio"]) - 1, "a")
-        self.ed_sel = ("a", i)
+        if int(key[1:]) >= len(self.ed["audio"]):
+            key = "a0"
+        editor_engine.track(self.ed, key).append({"path": path, "name": os.path.basename(path), "a": 0.0,
+                                                  "b": round(dur, 3), "at": round(at, 3), "src_dur": dur})
+        i = editor_engine.place(self.ed, len(editor_engine.track(self.ed, key)) - 1, key)
+        self.ed_sel = (key, i)
         self._ed_changed()
-        self.show_toast(f"Added {shorten(os.path.basename(path), 40)} to the audio track")
+        self.show_toast(f"Added {shorten(os.path.basename(path), 40)} to Audio {int(key[1:]) + 1}")
 
     # ---- edits
     def _ed_push(self, key):
@@ -2902,6 +3016,8 @@ class App(ctk.CTk):
             self.ed_last_push = (key, now)
             return
         self.ed_last_push = (key, now)
+        if self.ed_playing:
+            self._ed_stop_playback(show_frame=False)
         self.ed_undo.append(copy.deepcopy(self.ed))
         del self.ed_undo[:-100]
 
@@ -3001,6 +3117,7 @@ class App(ctk.CTk):
                 s.configure(state="disabled" if look and not info["has_video"] else "normal")
             for key, var in self.ed_checks.items():
                 var.set(e[key])
+            self.ed_sep_btn.configure(state="normal" if info["has_video"] and info["has_audio"] else "disabled")
             self.ed_format.set(e["format"])
             self.ed_quality.configure(values=editor_engine.QUALITY[e["format"]])
             self.ed_quality_var.set(e["quality"])
@@ -3015,7 +3132,7 @@ class App(ctk.CTk):
         E = editor_engine
         L = E.timeline_end(e)
         self.ed_time.configure(text=f"{fmt_clock(self.ed_t)} / {fmt_clock(L)}")
-        nv, na = len(e["clips"]), len(e["audio"])
+        nv, na = len(e["clips"]), len(E.all_sound_clips(e))
         parts = [f"{nv} video clip{'s' if nv != 1 else ''}"] + ([f"{na} audio clip{'s' if na != 1 else ''}"] if na else [])
         if self.ed_in_gap and L:
             parts.append("gap: black")
@@ -3023,8 +3140,8 @@ class App(ctk.CTk):
         sel = self.ed_sel
         if sel and sel[1] < len(E.track(e, sel[0])):
             c = E.track(e, sel[0])[sel[1]]
-            kind = "Video" if sel[0] == "v" else "Audio"
-            self.ed_cuts.configure(text=f"{kind} clip {sel[1] + 1} selected   ·   "
+            kind = "Video clip" if sel[0] == "v" else f"Audio {int(sel[0][1:]) + 1}, clip"
+            self.ed_cuts.configure(text=f"{kind} {sel[1] + 1} selected   ·   "
                                         f"{fmt_clock(E.clip_len(e, c, sel[0]))}   ·   drag to move, Delete removes it")
         else:
             self.ed_cuts.configure(text="")
@@ -3052,8 +3169,137 @@ class App(ctk.CTk):
         else:
             self.ed_hint.configure(text="Saved as a new file next to the original.", text_color=MUTED)
 
-    # ---- play and export
+    # ---- play inside the editor
     def _ed_stop_player(self):
+        self._ed_stop_playback(show_frame=False)
+
+    def ed_play(self):
+        """Play / Pause. The picture plays in the editor's preview and the playhead follows it."""
+        if not self.ed:
+            return
+        if self.ed_playing:
+            self._ed_stop_playback()
+            return
+        if self.ed_t >= editor_engine.timeline_end(self.ed) - 0.05:
+            self.ed_t = 0.0
+        self._ed_start_playback()
+
+    def _ed_start_playback(self):
+        import queue as _q
+        import time
+        E = editor_engine
+        self._ed_kill_procs()
+        cv = self.ed_canvas
+        box = (min(max(cv.winfo_width(), 160), 1280), min(max(cv.winfo_height(), 90), 800))
+        st = E.preview_streams(self.ed_info, self.ed, self.ed_t, box)
+        if not st or st["length"] <= 0.05:
+            self.show_toast("Nothing to play from here. Move the playhead onto a clip.")
+            return
+        flags = E.NO_WINDOW
+        procs = []
+        frames = _q.Queue(maxsize=12)
+        try:
+            if st["video"]:
+                cmd, w, h = st["video"]
+                v = subprocess.Popen(cmd, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL, creationflags=flags, bufsize=w * h * 3 * 2)
+                procs.append(v)
+
+                def reader(p=v, size=w * h * 3):
+                    n = 0
+                    while True:
+                        buf = p.stdout.read(size)
+                        if len(buf) < size:
+                            break
+                        try:
+                            frames.put((n, buf), timeout=5)
+                        except _q.Full:
+                            break
+                        n += 1
+                    frames.put(None)
+
+                threading.Thread(target=reader, daemon=True).start()
+            if st["audio"]:
+                rcmd, pcmd = st["audio"]
+                r = subprocess.Popen(rcmd, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL, creationflags=flags)
+                p = subprocess.Popen(pcmd, stdin=r.stdout, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                     creationflags=flags)
+                r.stdout.close()
+                procs += [r, p]
+        except OSError as e:
+            for p in procs:
+                p.kill()
+            self.show_toast(f"Couldn't play: {e}")
+            return
+        self.ed_procs = procs
+        self.ed_playing = True
+        self.ed_sel_keep = self.ed_sel
+        self.ed_play_state = {"start_T": self.ed_t, "len": st["length"], "frames": frames,
+                              "size": st["video"][1:] if st["video"] else None, "clock": None,
+                              "began": time.monotonic(), "ended": not st["video"], "shown": -1}
+        self.ed_play_btn.configure(text="Pause", image=self.icon("pause", 14, ACCENT_TEXT, nudge=1))
+        self.ed_in_gap = False
+        self._ed_play_tick()
+
+    def _ed_play_tick(self):
+        import queue as _q
+        import time
+        if not self.ed_playing:
+            return
+        s = self.ed_play_state
+        now = time.monotonic()
+        if s["clock"] is None:
+            # start the clock when the first picture is ready (or straight away for sound only)
+            if s["size"] is None or not s["frames"].empty() or now - s["began"] > 3:
+                s["clock"] = now
+            else:
+                self.ed_play_job = self.after(10, self._ed_play_tick)
+                return
+        elapsed = now - s["clock"]
+        want = int(elapsed * editor_engine.PREVIEW_FPS)
+        frame = None
+        while s["size"] is not None and not (s["ended"] and s.get("next") is None):
+            item = s.get("next")  # a frame that was decoded early waits here for its time
+            if item is None:
+                try:
+                    item = s["frames"].get_nowait()
+                except _q.Empty:
+                    break
+                if item is None:
+                    s["ended"] = True
+                    break
+            if item[0] > want:
+                s["next"] = item
+                break
+            s["next"] = None
+            frame = item
+        if frame is not None:
+            w, h = s["size"]
+            s["shown"] = frame[0]
+            self.ed_play_img = Image.frombytes("RGB", (w, h), frame[1])
+            self._ed_draw_playing()
+        self.ed_t = min(s["start_T"] + elapsed, editor_engine.timeline_end(self.ed))
+        self.ed_time.configure(text=f"{fmt_clock(self.ed_t)} / {fmt_clock(editor_engine.timeline_end(self.ed))}")
+        self._ed_draw_playhead()
+        if elapsed >= s["len"] or (s["ended"] and s["frames"].empty() and elapsed >= s["len"] - 0.2):
+            self.ed_t = min(s["start_T"] + s["len"], editor_engine.timeline_end(self.ed))
+            self._ed_stop_playback()
+            return
+        self.ed_play_job = self.after(15, self._ed_play_tick)
+
+    def _ed_draw_playing(self):
+        cv = self.ed_canvas
+        cw, ch = cv.winfo_width(), cv.winfo_height()
+        img = self.ed_play_img
+        s = min(cw / img.width, ch / img.height)
+        if abs(s - 1) > 0.02:
+            img = img.resize((max(1, int(img.width * s)), max(1, int(img.height * s))), Image.BILINEAR)
+        self.ed_photo = ImageTk.PhotoImage(img)
+        cv.delete("all")
+        cv.create_image(cw // 2, ch // 2, image=self.ed_photo)
+
+    def _ed_kill_procs(self):
         for p in self.ed_procs:
             if p.poll() is None:
                 try:
@@ -3062,30 +3308,21 @@ class App(ctk.CTk):
                     pass
         self.ed_procs = []
 
-    def ed_play(self):
-        if not self.ed:
-            return
-        self._ed_stop_player()
-        start = self.ed_t if self.ed_t < editor_engine.timeline_end(self.ed) - 0.1 else 0.0
-        cmds = editor_engine.preview_commands(self.ed_info, self.ed, start)
-        if not cmds:
-            if not editor_engine.tool("ffplay"):
-                open_path(self.ed_info["path"])
-            else:
-                self.show_toast("Nothing to play from here. Move the playhead onto a clip.")
-            return
-        render, play = cmds
-        try:
-            r = subprocess.Popen(render, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL,
-                                 stderr=subprocess.DEVNULL, creationflags=editor_engine.NO_WINDOW)
-            p = subprocess.Popen(play, stdin=r.stdout, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                 creationflags=editor_engine.NO_WINDOW)
-            r.stdout.close()
-        except OSError:
-            open_path(self.ed_info["path"])
-            return
-        self.ed_procs = [r, p]
-        self.show_toast("Playing the timeline from the playhead, with every edit. Press Esc to close it.", 4000)
+    def _ed_stop_playback(self, show_frame=True):
+        """Stop playing and leave the playhead where it got to."""
+        was = self.ed_playing
+        self.ed_playing = False
+        if getattr(self, "ed_play_job", None):
+            try:
+                self.after_cancel(self.ed_play_job)
+            except Exception:  # noqa: BLE001
+                pass
+            self.ed_play_job = None
+        self._ed_kill_procs()
+        if was:
+            self.ed_play_btn.configure(text="Play", image=self.icon("play", 14, ACCENT_TEXT, nudge=1))
+            if show_frame and self.ed:
+                self._ed_seek(self.ed_t)
 
     def ed_export(self):
         if not self.ed:
@@ -3441,7 +3678,7 @@ class App(ctk.CTk):
                         self._ed_update_info()
                         self._ed_draw_timeline()
                     elif kind == "ed_audio" and self.ed:
-                        self._ed_audio_added(ev[2], ev[3], ev[4])
+                        self._ed_audio_added(*ev[2:])
                     elif kind == "ed_audio_error":
                         self.show_toast(f"Couldn't add that file: {ev[2]}", 5000)
                     elif kind == "ed_frame":
