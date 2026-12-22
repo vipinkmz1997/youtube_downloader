@@ -144,68 +144,153 @@ def grab_frame(path, t, height=None, width=None):
 # ------------------------------------------------------------------ the edit
 def new_edit(info):
     return {
-        "clips": [[0.0, info["duration"]]],
+        # video track: pieces of the original file, each placed on the timeline at "at" seconds
+        "clips": [{"a": 0.0, "b": info["duration"], "at": 0.0}],
+        # audio track: pieces of other sound files, placed the same way
+        "audio": [],
         "aspect": "Original", "cx": 0.5, "cy": 0.5, "rotate": 0, "mirror": False,
-        "speed": 1.0, "volume": 1.0, "mute": False, "fade_in": False, "fade_out": False,
+        "speed": 1.0, "volume": 1.0, "mute": False, "music_volume": 1.0, "fade_in": False, "fade_out": False,
         "brightness": 0, "contrast": 0, "saturation": 0,
         "format": "MP4" if info["has_video"] else "MP3",
         "quality": QUALITY["MP4" if info["has_video"] else "MP3"][0],
     }
 
 
-# A clip is [start, end] in seconds of the original file. The export plays the clips in order.
 MIN_CLIP = 0.1
+AUDIO_RATE, AUDIO_LAYOUT = 48000, "stereo"
 
 
-def sequence_length(edit):
-    return sum(b - a for a, b in edit["clips"])
+def clip_len(edit, c, track="v"):
+    """How long a clip lasts on the timeline. Video clips follow the speed setting."""
+    return (c["b"] - c["a"]) / (edit["speed"] if track == "v" else 1.0)
 
 
-def clip_at(edit, T):
-    """(index, start of that clip on the timeline) for timeline time T."""
-    pos = 0.0
-    clips = edit["clips"]
-    for i, (a, b) in enumerate(clips):
-        if T < pos + (b - a) or i == len(clips) - 1:
-            return i, pos
-        pos += b - a
-    return -1, 0.0
+def clip_end(edit, c, track="v"):
+    return c["at"] + clip_len(edit, c, track)
+
+
+def track(edit, t):
+    return edit["clips"] if t == "v" else edit["audio"]
+
+
+def timeline_end(edit):
+    ends = [clip_end(edit, c, "v") for c in edit["clips"]] + [clip_end(edit, c, "a") for c in edit["audio"]]
+    return max(ends, default=0.0)
+
+
+def clip_at(edit, T, t="v"):
+    """Index of the clip on track t that covers timeline time T, or None (a gap)."""
+    for i, c in enumerate(track(edit, t)):
+        if c["at"] <= T < clip_end(edit, c, t):
+            return i
+    return None
 
 
 def source_time(edit, T):
-    """The time in the original file shown at timeline time T."""
-    i, pos = clip_at(edit, T)
-    if i < 0:
-        return 0.0
-    a, b = edit["clips"][i]
-    return min(max(a + (T - pos), a), b)
+    """(time in the original file at timeline time T) or None when T is in a gap."""
+    i = clip_at(edit, T)
+    if i is None:
+        return None
+    c = edit["clips"][i]
+    return min(c["a"] + (T - c["at"]) * edit["speed"], c["b"])
 
 
-def split_at(edit, T):
-    """Split the clip under timeline time T in two. Returns the index of the right half, or None."""
-    i, pos = clip_at(edit, T)
-    if i < 0:
+def split_at(edit, T, t="v", i=None):
+    """Split the clip at timeline time T in two. Returns the index of the right half, or None."""
+    i = clip_at(edit, T, t) if i is None else i
+    if i is None:
         return None
-    a, b = edit["clips"][i]
-    t = round(a + (T - pos), 3)
-    if t - a < MIN_CLIP or b - t < MIN_CLIP:
+    c = track(edit, t)[i]
+    sp = edit["speed"] if t == "v" else 1.0
+    s = round(c["a"] + (T - c["at"]) * sp, 3)
+    if s - c["a"] < MIN_CLIP or c["b"] - s < MIN_CLIP:
         return None
-    edit["clips"][i:i + 1] = [[a, t], [t, b]]
+    right = dict(c, a=s, at=round(c["at"] + (s - c["a"]) / sp, 3))
+    c["b"] = s
+    track(edit, t).insert(i + 1, right)
     return i + 1
 
 
-def delete_clip(edit, i):
-    if 0 <= i < len(edit["clips"]):
-        del edit["clips"][i]
+def delete_clip(edit, i, t="v"):
+    """Remove a clip. Its place stays empty (a gap)."""
+    clips = track(edit, t)
+    if 0 <= i < len(clips):
+        del clips[i]
+
+
+def close_gaps(edit, t="v"):
+    pos = 0.0
+    clips = track(edit, t)
+    clips.sort(key=lambda c: c["at"])
+    for c in clips:
+        c["at"] = round(pos, 3)
+        pos += clip_len(edit, c, t)
+
+
+def neighbours(edit, i, t="v"):
+    """(end of the clip before clip i, start of the clip after it) on its track."""
+    me = track(edit, t)[i]
+    before, after = 0.0, float("inf")
+    for j, c in enumerate(track(edit, t)):
+        if j == i:
+            continue
+        if c["at"] < me["at"] or (c["at"] == me["at"] and j < i):
+            before = max(before, clip_end(edit, c, t))
+        else:
+            after = min(after, c["at"])
+    return before, after
+
+
+def place(edit, i, t="v", pointer=None):
+    """Settle clip i after it was dragged. If it lands on another clip it slots in before or after
+    that clip (whichever half the pointer is over), and the clips from there on move right to
+    make room (their gaps are kept). Returns the clip's new index."""
+    clips = track(edit, t)
+    me = clips[i]
+    me["at"] = round(max(me["at"], 0.0), 3)
+    others = sorted((c for j, c in enumerate(clips) if j != i), key=lambda c: c["at"])
+    length = clip_len(edit, me, t)
+    hit = next((o for o in others if o["at"] < me["at"] + length - 1e-6 and clip_end(edit, o, t) > me["at"] + 1e-6),
+               None)
+    if hit is not None:
+        if pointer is None or not (hit["at"] <= pointer < clip_end(edit, hit, t)):
+            pointer = me["at"] + length / 2
+        if pointer < hit["at"] + clip_len(edit, hit, t) / 2:
+            me["at"] = hit["at"]
+            pivot = others.index(hit)
+        else:
+            me["at"] = round(clip_end(edit, hit, t), 3)
+            pivot = others.index(hit) + 1
+        later = others[pivot:]
+        if later:
+            shift = max(0.0, me["at"] + length - later[0]["at"])
+            for o in later:
+                o["at"] = round(o["at"] + shift, 3)
+    clips.sort(key=lambda c: c["at"])
+    return clips.index(me)
+
+
+def set_speed(edit, new):
+    """Change speed, keeping each video clip's place in proportion so nothing overlaps."""
+    old = edit["speed"]
+    if new == old:
+        return
+    for c in edit["clips"]:
+        c["at"] = round(c["at"] * old / new, 3)
+    edit["speed"] = new
 
 
 def keep_ranges(edit):
-    """The parts of the original that end up in the export, in timeline order."""
-    return [(a, b) for a, b in edit["clips"] if b - a >= 0.05]
+    """The parts of the original file used, in timeline order."""
+    return [(c["a"], c["b"]) for c in sorted(edit["clips"], key=lambda c: c["at"]) if c["b"] - c["a"] >= 0.05]
 
 
 def output_duration(edit):
-    return sum(e - s for s, e in keep_ranges(edit)) / edit["speed"]
+    return timeline_end(edit)
+
+
+def video_sound(info, edit):
+    return info["has_audio"] and not edit["mute"]
 
 
 def display_size(info, edit):
@@ -235,9 +320,12 @@ def crop_rect(info, edit):
 def is_fast(info, edit):
     """True when the export is only a trim that can copy the original data unchanged."""
     same_box = {"mp4": "MP4", "m4v": "MP4", "webm": "WEBM"}.get(info["ext"]) == edit["format"]
-    start = keep_ranges(edit)[0][0] if keep_ranges(edit) else 0
+    ranges = keep_ranges(edit)
+    if len(ranges) != 1 or len(edit["clips"]) != 1 or edit["clips"][0]["at"] > 0.001 or edit["audio"]:
+        return False
+    start = ranges[0][0]
     on_key = start < 0.02 or any(abs(k - start) < 0.02 for k in info.get("keyframes") or [])
-    return (info["has_video"] and same_box and on_key and len(keep_ranges(edit)) == 1
+    return (info["has_video"] and same_box and on_key
             and edit["aspect"] == "Original" and edit["rotate"] == 0 and not edit["mirror"]
             and edit["speed"] == 1.0 and edit["volume"] == 1.0 and not edit["mute"]
             and not edit["fade_in"] and not edit["fade_out"]
@@ -247,10 +335,10 @@ def is_fast(info, edit):
 
 def problem(info, edit):
     """A reason the export can't run, or None."""
-    if not keep_ranges(edit):
+    if not edit["clips"] and not edit["audio"]:
         return "The timeline is empty. Press Undo (Ctrl+Z) to bring clips back."
-    if edit["format"] == "MP3" and (not info["has_audio"] or edit["mute"]):
-        return "MP3 needs sound. Turn off Mute, or choose a video format."
+    if edit["format"] == "MP3" and not (video_sound(info, edit) and edit["clips"]) and not edit["audio"]:
+        return "MP3 needs sound. Unmute the video, add audio, or choose a video format."
     if edit["format"] != "MP3" and not info["has_video"]:
         return "This file has no picture. Export it as MP3."
     return None
@@ -303,7 +391,7 @@ def estimate_size(info, edit):
     v = min(ref, src_v * (w * h) / src_px) if src_v else ref
     if fmt == "WEBM":
         v *= 0.75
-    a = 0 if (edit["mute"] or not info["has_audio"]) else 160e3
+    a = 160e3 if (video_sound(info, edit) or edit["audio"]) else 0
     return (v + a) / 8 * d
 
 
@@ -321,7 +409,7 @@ def _atempo(speed):
 
 
 def picture_filters(info, edit, for_preview=False):
-    """The picture edits as an ffmpeg filter list (no trimming, no final scaling)."""
+    """The picture edits as an ffmpeg filter list (no trimming, speed or final scaling)."""
     f = []
     rot = edit["rotate"] % 360
     if rot == 90:
@@ -338,17 +426,11 @@ def picture_filters(info, edit, for_preview=False):
     b, ct, s = edit["brightness"], edit["contrast"], edit["saturation"]
     if b or ct or s:
         f.append(f"eq=brightness={b / 100 * 0.3:.3f}:contrast={1 + ct / 100 * 0.5:.3f}:saturation={1 + s / 100:.3f}")
-    if edit["speed"] != 1.0:
-        f.append(f"setpts=PTS/{edit['speed']:.4f}")
     return f
 
 
-def sound_filters(edit, out_dur):
+def _fades(edit, out_dur):
     f = []
-    if edit["speed"] != 1.0:
-        f += _atempo(edit["speed"])
-    if edit["volume"] != 1.0:
-        f.append(f"volume={edit['volume']:.2f}")
     fd = min(FADE_SECONDS, out_dur / 3)
     if edit["fade_in"]:
         f.append(f"afade=t=in:st=0:d={fd:.2f}")
@@ -357,16 +439,57 @@ def sound_filters(edit, out_dur):
     return f
 
 
-def build_command(info, edit, out):
-    """Return (ffmpeg command, expected output length in seconds)."""
-    ff = tool("ffmpeg")
-    ranges = keep_ranges(edit)
-    out_dur = output_duration(edit)
-    head = [ff, "-hide_banner", "-loglevel", "error", "-y", "-nostats", "-progress", "pipe:1"]
-    S, E = min(a for a, _ in ranges), max(b for _, b in ranges)
-    seek = ["-ss", f"{S:.3f}", "-to", f"{E:.3f}", "-i", info["path"]]
+def segments(edit):
+    """The video track as a list of ("clip", clip) and ("gap", seconds), covering the whole timeline."""
+    out, pos = [], 0.0
+    total = timeline_end(edit)
+    for c in sorted(edit["clips"], key=lambda c: c["at"]):
+        if c["b"] - c["a"] < 0.05:
+            continue
+        if c["at"] - pos > 0.01:
+            out.append(("gap", c["at"] - pos))
+        out.append(("clip", c))
+        pos = clip_end(edit, c)
+    if total - pos > 0.01:
+        out.append(("gap", total - pos))
+    return out
 
-    if is_fast(info, edit):
+
+def from_time(edit, T):
+    """A copy of the edit that starts at timeline time T (for previewing from the playhead)."""
+    import copy
+    e = copy.deepcopy(edit)
+    for t in ("v", "a"):
+        sp = e["speed"] if t == "v" else 1.0
+        keep = []
+        for c in track(e, t):
+            if clip_end(e, c, t) <= T + 0.05:
+                continue
+            if c["at"] < T:
+                c["a"] += (T - c["at"]) * sp
+                c["at"] = 0.0
+            else:
+                c["at"] -= T
+            keep.append(c)
+        track(e, t)[:] = keep
+    e["fade_in"] = False
+    return e
+
+
+AFMT = f"aformat=sample_fmts=fltp:sample_rates={AUDIO_RATE}:channel_layouts={AUDIO_LAYOUT}"
+
+
+def build_command(info, edit, out, preview=False):
+    """Return (ffmpeg command, expected output length in seconds).
+    With preview=True the result streams a quick, small version to stdout for the preview window."""
+    ff = tool("ffmpeg")
+    out_dur = output_duration(edit)
+    head = [ff, "-hide_banner", "-loglevel", "error", "-nostats"] + ([] if preview else
+                                                                   ["-y", "-progress", "pipe:1"])
+    ranges = keep_ranges(edit)
+
+    if not preview and is_fast(info, edit):
+        S, E = ranges[0]
         # copying starts at the keyframe at or before -ss: aim just past the chosen keyframe
         key = next((k for k in info.get("keyframes") or [] if abs(k - S) < 0.02), S)
         seek = ["-ss", f"{key + 0.002:.3f}" if key > 0 else "0", "-to", f"{E:.3f}", "-i", info["path"]]
@@ -375,50 +498,102 @@ def build_command(info, edit, out):
             cmd += ["-movflags", "+faststart"]
         return cmd + [out], out_dur
 
-    fmt = edit["format"]
-    want_v = fmt != "MP3"
-    want_a = fmt != "GIF" and info["has_audio"] and not edit["mute"]
+    fmt = "PREVIEW" if preview else edit["format"]
+    want_v = fmt != "MP3" and info["has_video"]
+    vsnd = fmt != "GIF" and video_sound(info, edit) and bool(ranges)
+    music = [] if fmt == "GIF" else [c for c in edit["audio"] if c["b"] - c["a"] >= 0.05]
+    want_a = vsnd or bool(music)
+
+    inputs, g = [], []
+    if ranges and (want_v or vsnd):
+        S, E = min(a for a, _ in ranges), max(b for _, b in ranges)
+        inputs += ["-ss", f"{S:.3f}", "-to", f"{E:.3f}", "-i", info["path"]]
+    else:
+        S = 0.0
+    paths = []
+    for c in music:
+        if c["path"] not in paths:
+            paths.append(c["path"])
+    first_music = 1 if inputs else 0
+    for p in paths:
+        inputs += ["-i", p]
+
+    segs = segments(edit) if (want_v or vsnd) else []
+    nclips = sum(1 for k, _ in segs if k == "clip")
     vi, ai = info["video_index"], info["audio_index"]
-    rel = [(s - S, e - S) for s, e in ranges]
-    n = len(rel)
-    g = []
-    v_src, a_src = f"[0:{vi}]" if want_v else None, f"[0:{ai}]" if want_a else None
-    if n > 1:
-        if want_v:
-            g.append(f"{v_src}split={n}" + "".join(f"[vs{i}]" for i in range(n)))
-        if want_a:
-            g.append(f"{a_src}asplit={n}" + "".join(f"[as{i}]" for i in range(n)))
-        cat = ""
-        for i, (s, e) in enumerate(rel):
+    if want_v and nclips:
+        g.append(f"[0:{vi}]split={nclips}" + "".join(f"[vs{i}]" for i in range(nclips)) if nclips > 1
+                 else f"[0:{vi}]null[vs0]")
+    if vsnd and nclips:
+        g.append(f"[0:{ai}]asplit={nclips}" + "".join(f"[as{i}]" for i in range(nclips)) if nclips > 1
+                 else f"[0:{ai}]anull[as0]")
+    W, H = info["width"] // 2 * 2 or 2, info["height"] // 2 * 2 or 2
+    fps = f"{info['fps']:.3f}"
+    sp = edit["speed"]
+    cat, k = "", 0
+    for j, (kind, val) in enumerate(segs):
+        if kind == "clip":
+            s, e = val["a"] - S, val["b"] - S
             if want_v:
-                g.append(f"[vs{i}]trim=start={s:.3f}:end={e:.3f},setpts=PTS-STARTPTS[vt{i}]")
-                cat += f"[vt{i}]"
-            if want_a:
-                g.append(f"[as{i}]atrim=start={s:.3f}:end={e:.3f},asetpts=PTS-STARTPTS[at{i}]")
-                cat += f"[at{i}]"
-        outs = ("[vc]" if want_v else "") + ("[ac]" if want_a else "")
-        g.append(f"{cat}concat=n={n}:v={int(want_v)}:a={int(want_a)}{outs}")
-        v_src, a_src = "[vc]" if want_v else None, "[ac]" if want_a else None
+                pts = "setpts=PTS-STARTPTS" if sp == 1.0 else f"setpts=(PTS-STARTPTS)/{sp:.4f}"
+                g.append(f"[vs{k}]trim=start={s:.3f}:end={e:.3f},{pts},scale={W}:{H},setsar=1,"
+                         f"format=yuv420p[v{j}]")
+            if vsnd:
+                tempo = "," + ",".join(_atempo(sp)) if sp != 1.0 else ""
+                g.append(f"[as{k}]atrim=start={s:.3f}:end={e:.3f},asetpts=PTS-STARTPTS{tempo},{AFMT}[a{j}]")
+            k += 1
+        else:
+            if want_v:
+                g.append(f"color=c=black:s={W}x{H}:r={fps}:d={val:.3f},setsar=1,format=yuv420p[v{j}]")
+            if vsnd:
+                g.append(f"anullsrc=r={AUDIO_RATE}:cl={AUDIO_LAYOUT},atrim=duration={val:.3f},{AFMT}[a{j}]")
+        cat += (f"[v{j}]" if want_v else "") + (f"[a{j}]" if vsnd else "")
+    if segs:
+        outs = ("[vc]" if want_v else "") + ("[vca]" if vsnd else "")
+        g.append(f"{cat}concat=n={len(segs)}:v={int(want_v)}:a={int(vsnd)}{outs}")
 
     maps = []
     if want_v:
         vf = picture_filters(info, edit)
-        tw, th = _target_box(info, edit)
-        if fmt == "GIF":
+        if fmt == "PREVIEW":
+            w, h = _target_box(info, dict(edit, quality="Same as original", format="MP4"))
+            fit = min(1.0, 960 / max(w, 1), 640 / max(h, 1))
+            vf += [f"scale={int(w * fit) // 2 * 2}:{int(h * fit) // 2 * 2}", "format=yuv420p"]
+            g.append(f"[vc]{','.join(vf)}[vout]")
+        elif fmt == "GIF":
+            tw, _ = _target_box(info, edit)
             vf += [f"fps={GIF_FPS}", f"scale={tw}:-2:flags=lanczos", "split[g1][g2]"]
-            g.append(f"{v_src}{','.join(vf)}")
+            g.append(f"[vc]{','.join(vf)}")
             g.append("[g1]palettegen=stats_mode=diff[pal]")
             g.append("[g2][pal]paletteuse=dither=bayer:bayer_scale=4[vout]")
         else:
+            tw, th = _target_box(info, edit)
             vf += [f"scale={tw}:{th}:flags=lanczos", "format=yuv420p"]
-            g.append(f"{v_src}{','.join(vf)}[vout]")
+            g.append(f"[vc]{','.join(vf)}[vout]")
         maps += ["-map", "[vout]"]
     if want_a:
-        af = sound_filters(edit, out_dur) or ["anull"]
-        g.append(f"{a_src}{','.join(af)}[aout]")
+        parts = []
+        if vsnd:
+            g.append(f"[vca]volume={edit['volume']:.2f}[vsnd]")
+            parts.append("[vsnd]")
+        for j, c in enumerate(music):
+            idx = first_music + paths.index(c["path"])
+            delay = int(round(c["at"] * 1000))
+            g.append(f"[{idx}:a:0]atrim=start={c['a']:.3f}:end={c['b']:.3f},asetpts=PTS-STARTPTS,{AFMT},"
+                     f"volume={edit['music_volume']:.2f},adelay={delay}:all=1[m{j}]")
+            parts.append(f"[m{j}]")
+        mix = "".join(parts) + (f"amix=inputs={len(parts)}:duration=longest:normalize=0," if len(parts) > 1
+                                else "anull,")
+        tail = [f"apad=whole_dur={out_dur:.3f}", f"atrim=end={out_dur:.3f}"] + _fades(edit, out_dur)
+        g.append(mix + ",".join(tail) + "[aout]")
         maps += ["-map", "[aout]"]
 
-    cmd = head + seek + ["-filter_complex", ";".join(g)] + maps
+    cmd = head + inputs + ["-filter_complex", ";".join(g)] + maps
+    if fmt == "PREVIEW":
+        cmd += ["-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-crf", "26"]
+        if want_a:
+            cmd += ["-c:a", "pcm_s16le"]
+        return cmd + ["-f", "nut", "-"], out_dur
     if fmt == "MP4":
         cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]
         if want_a:
@@ -436,29 +611,40 @@ def build_command(info, edit, out):
     return cmd + [out], out_dur
 
 
-def preview_command(info, edit, t, end):
-    """ffplay command that plays the original from time t to end with the edits applied, or None."""
+def preview_commands(info, edit, T):
+    """(ffmpeg, ffplay) commands that play the timeline from time T with every edit, or None."""
     fp = tool("ffplay")
     if not fp:
         return None
-    t = min(t, end - 0.1)
-    cmd = [fp, "-hide_banner", "-loglevel", "error", "-autoexit", "-window_title", "Preview (Esc to close)",
-           "-ss", f"{t:.3f}", "-t", f"{end - t:.3f}"]
-    if info["has_video"]:
-        vf = picture_filters(info, edit, True)
-        w, h = _target_box(info, dict(edit, quality="Same as original", format="MP4"))
-        fit = min(1.0, 960 / max(w, 1), 640 / max(h, 1))
-        vf.append(f"scale={int(w * fit) // 2 * 2}:{int(h * fit) // 2 * 2}")
-        cmd += ["-vf", ",".join(vf)]
-    else:
-        cmd += ["-showmode", "1", "-x", "640", "-y", "200"]
-    if edit["mute"]:
-        cmd += ["-an"]
-    else:
-        af = sound_filters(dict(edit, fade_in=False, fade_out=False), end - t)
-        if af:
-            cmd += ["-af", ",".join(af)]
-    return cmd + [info["path"]]
+    e = from_time(edit, T)
+    if not e["clips"] and not e["audio"]:
+        return None
+    render, _ = build_command(info, e, "-", preview=True)
+    play = [fp, "-hide_banner", "-loglevel", "error", "-autoexit", "-window_title", "Preview (Esc to close)"]
+    if not info["has_video"]:
+        play += ["-showmode", "1", "-x", "640", "-y", "200"]
+    return render, play + ["-i", "-"]
+
+
+def waveform(path, per_second=50):
+    """Loudness peaks of a sound file (0-1), per_second values per second, for drawing."""
+    rate = 8000
+    cmd = [tool("ffmpeg"), "-hide_banner", "-loglevel", "error", "-i", path, "-vn", "-ac", "1",
+           "-ar", str(rate), "-f", "s16le", "-"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, creationflags=NO_WINDOW, timeout=300)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    import array
+    a = array.array("h")
+    a.frombytes(r.stdout[: len(r.stdout) // 2 * 2])
+    step = rate // per_second
+    peaks = [max(max(a[i:i + step], default=0), -min(a[i:i + step], default=0)) / 32768
+             for i in range(0, len(a), step)]
+    if not peaks:
+        return []
+    top = sorted(peaks)[int(len(peaks) * 0.98)] or max(peaks) or 1  # ignore the odd click
+    return [min(p / top, 1.0) for p in peaks]
 
 
 # ------------------------------------------------------------------ running an export

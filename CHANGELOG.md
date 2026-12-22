@@ -5,13 +5,19 @@
 **New: Editor**
 - A new Editor page: open any video or song on your PC, or click **Edit** on a download in History or the Queue
 - Preview with a filmstrip timeline, frame-by-frame stepping and a playhead
-- A timeline of clips: **Split** (or S) cuts the clip at the playhead in two. Click a clip to select it, press
-  **Delete** or **Backspace** to remove it, and the clips after it close the gap. Drag a selected clip's edges
-  to trim it
+- A timeline with a **video track** and an **audio track**. Clips stay where you put them: trimming, deleting
+  or moving a clip leaves a gap, which exports as black (added audio keeps playing). **Close gaps** slides
+  the clips back together
+- **Split** (or S) cuts the clip at the playhead in two. Click a clip to select it, **Delete** or **Backspace**
+  removes it, drag it to move it, and drop it on another clip to reorder (left half: before it, right half:
+  after it). Drag a selected clip's edges to trim it
+- **Add audio** (the + on the audio track): music or any sound file, with its waveform. Move, trim, split and
+  delete it like a video clip, with its own volume
+- **Mute the video's own sound** with the speaker button on the video track
 - Crop to 16:9, 9:16, 1:1 or 4:5 (drag the box to choose what's kept), rotate and flip
 - Speed from 0.25× to 2× (sound keeps its pitch), volume up to 200%, mute, fade in and fade out
 - Brightness, contrast and colour
-- **Play** previews your edits from the playhead
+- **Play** previews the whole timeline from the playhead, with gaps, added audio and every edit
 - Export as MP4, WEBM, GIF or MP3 with an estimated size. Exports run in the Queue with progress and Cancel
 - Trim-only exports that start on a keyframe save in seconds at full quality
 - Undo (Ctrl+Z) for every change. The original file is never changed: edits are saved as a new file next to it
