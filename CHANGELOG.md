@@ -1,6 +1,6 @@
 # Changelog
 
-## Next (in progress)
+## 3.0.0 (2026-12-24)
 
 **New look: Aurora**
 - A complete redesign: a deep-space dark theme lit by cyan and violet, and a matching soft light theme

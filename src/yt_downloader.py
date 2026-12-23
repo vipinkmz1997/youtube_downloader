@@ -10,7 +10,7 @@ parallel downloads, history, clipboard detection, batch links, themes and more.
 Only download videos you own or have permission to download.
 """
 
-__version__ = "2.0.0"
+__version__ = "3.0.0"
 
 import io
 import json
