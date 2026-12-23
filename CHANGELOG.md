@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.0.0 (in progress)
+## 2.0.0 (2026-12-23)
 
 **New: Editor**
 - A new Editor page: open any video or song on your PC, or click **Edit** on a download in History or the Queue
