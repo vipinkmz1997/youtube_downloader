@@ -1,5 +1,18 @@
 # Changelog
 
+## Next (in progress)
+
+**New look: Aurora**
+- A complete redesign: a deep-space dark theme lit by cyan and violet, and a matching soft light theme
+- Navigation moved from the sidebar to a floating bar at the top, giving every page the full width
+- Download page: a large centred link bar with a glowing Fetch button; the preview and options appear once a
+  link is fetched
+- Queue and History as cards with large thumbnails and glowing progress bars
+- Editor: a cinematic preview, a refreshed timeline, and the tools on the right as collapsible sections (one open
+  at a time, each showing a short summary of what's set)
+- Thin dropdown arrows, clearly highlighted choices and easier-to-read switches in the light theme
+- A new logo and app icon
+
 ## 2.0.0 (2026-12-23)
 
 **New: Editor**
