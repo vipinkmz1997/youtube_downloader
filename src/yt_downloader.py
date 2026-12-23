@@ -3502,7 +3502,11 @@ class App(ctk.CTk, *_DND_BASE):
         self.ed_canvas.bind("<MouseWheel>", self._ed_preview_wheel)
 
         tl = self.card(left)
-        tl.grid(row=1, column=0, sticky="we", pady=(12, 0))
+        tl.grid(row=2, column=0, sticky="we")
+        self.ed_left, self.ed_tl_card = left, tl
+        self._ed_make_splitter(left)
+        left.bind("<Configure>", lambda e: self._ed_left_resized(), add="+")
+        tl.bind("<Configure>", lambda e: self._ed_tl_card_resized(), add="+")
         tl.grid_columnconfigure(0, weight=1)
         bar = ctk.CTkFrame(tl, fg_color="transparent")
         bar.grid(row=0, column=0, sticky="we", padx=14, pady=(12, 8))
@@ -4224,7 +4228,9 @@ class App(ctk.CTk, *_DND_BASE):
         """Pixel layout of the timeline canvas: a ruler, the tracks, and a row to add tracks."""
         if getattr(self, "_geo_frozen", None):
             return self._geo_frozen
-        key = (self.ed_tl.winfo_width(), tuple(self._ed_row_order()), ctk.ScalingTracker.get_widget_scaling(self))
+        sf = ctk.ScalingTracker.get_widget_scaling(self)
+        key = (self.ed_tl.winfo_width(), tuple(self._ed_row_order()), sf, self._ed_tl_limit(sf),
+               getattr(self, "ed_vscroll", 0))
         cached = getattr(self, "_geo_cache", None)
         if cached and cached[0] == key:
             return cached[1]
@@ -4235,11 +4241,25 @@ class App(ctk.CTk, *_DND_BASE):
     def _ed_geo_make(self):
         sf = ctk.ScalingTracker.get_widget_scaling(self)
         g = {"sf": sf, "hw": int(150 * sf), "rh": int(20 * sf), "rows": {}}
-        y = g["rh"] + int(4 * sf)
+        top = y = g["rh"] + int(4 * sf)
         for k in self._ed_row_order():
             h = int({"v": 54, "s": 28, "t": 32}.get(k[0], 40) * sf)
             g["rows"][k] = (y, y + h)
             y += h + int(6 * sf)
+        # when the tracks don't fit the height the timeline is given, they scroll up and down
+        bottom = int(36 * sf)  # the add-track row and the scrollbar
+        limit = self._ed_tl_limit(sf)
+        g["vmax"] = 0
+        if limit and y + bottom > limit:
+            vb = max(limit - bottom, top + int(40 * sf))
+            g["vmax"] = y - vb
+            self.ed_vscroll = min(max(getattr(self, "ed_vscroll", 0), 0), g["vmax"])
+            d = self.ed_vscroll
+            g["rows"] = {k: (a - d, b - d) for k, (a, b) in g["rows"].items()}
+            y = vb
+        else:
+            self.ed_vscroll = 0
+        g["view"] = (top, y)
         g["add"] = (y, y + int(22 * sf))
         g["sb"] = (g["add"][1] + int(2 * sf), g["add"][1] + int(10 * sf))
         g["h"] = g["sb"][1] + int(4 * sf)
@@ -4294,7 +4314,14 @@ class App(ctk.CTk, *_DND_BASE):
         return "break"
 
     def _ed_wheel_scroll(self, e):
-        if not self.ed or self.ed_zoom <= 1.001:
+        if not self.ed:
+            return None
+        g = self._ed_geo()
+        if g["vmax"] and not e.state & 1:  # Shift+wheel still moves through time
+            self.ed_vscroll = min(max(self.ed_vscroll - (e.delta / 120) * 48 * g["sf"], 0), g["vmax"])
+            self._ed_draw_timeline()
+            return "break"
+        if self.ed_zoom <= 1.001:
             return None
         self.ed_scroll -= (e.delta / 120) * self._ed_span() * 0.15
         self._ed_clamp_scroll()
@@ -4311,6 +4338,100 @@ class App(ctk.CTk, *_DND_BASE):
         self.ed_scroll = self.ed_t - (span * 0.05 if self.ed_playing else span / 2)
         self._ed_clamp_scroll()
         return True
+
+    # ---- resizing the preview and the timeline
+    def _ed_make_splitter(self, left):
+        """A handle between the preview and the timeline: drag it to give either one more room."""
+        h = tk.Canvas(left, height=16, highlightthickness=0, bd=0, cursor="sb_v_double_arrow")
+        h.grid(row=1, column=0, sticky="we")
+        self.ed_splitter = h
+
+        def paint(hover=False):
+            h.delete("all")
+            bg = self._ed_color(BG)
+            h.configure(bg=bg)
+            w = h.winfo_width()
+            col = self._ed_color(ACCENT if hover or getattr(self, "_split_drag", None) else BORDER_STRONG)
+            h.create_line(w / 2 - 22, 8, w / 2 + 22, 8, fill=col, width=4, capstyle="round")
+
+        def press(e):
+            self._split_drag = (e.y_root, int(self.ed_tl.cget("height")))
+            paint(True)
+
+        def move(e):
+            if not getattr(self, "_split_drag", None) or not self.ed:
+                return
+            y0, h0 = self._split_drag
+            sf = ctk.ScalingTracker.get_widget_scaling(self)
+            self.settings["ed_tl_h"] = round(max(h0 - (e.y_root - y0), 1) / sf)
+            self._ed_draw_timeline()
+
+        def release(e):
+            self._split_drag = None
+            paint(False)
+            save_json(SETTINGS_FILE, self.settings)
+
+        def reset(e):
+            self.settings.pop("ed_tl_h", None)
+            save_json(SETTINGS_FILE, self.settings)
+            self._ed_draw_timeline()
+
+        h.bind("<Configure>", lambda e: paint())
+        h.bind("<Enter>", lambda e: paint(True))
+        h.bind("<Leave>", lambda e: paint(bool(getattr(self, "_split_drag", None))))
+        h.bind("<ButtonPress-1>", press)
+        h.bind("<B1-Motion>", move)
+        h.bind("<ButtonRelease-1>", release)
+        h.bind("<Double-Button-1>", reset)
+        self.ed_splitter_reset = reset
+        Tooltip(h, "Drag to resize the preview and the timeline. Double-click to reset", self.fonts["text"])
+        self.ed_splitter_paint = paint
+
+    def _ed_tl_limit(self, sf):
+        """Tallest the timeline canvas may be: what the user chose with the handle (or half the room), always
+        leaving the preview some space."""
+        left = getattr(self, "ed_left", None)
+        if left is None:
+            return None
+        lh = left.winfo_height()
+        if lh < 100:
+            return None
+        extras = getattr(self, "_tl_extras", None)  # the timeline card's toolbar and footer, measured when settled
+        if extras is None:
+            return None
+        room = lh - extras - self.ed_splitter.winfo_height()
+        want = self.settings.get("ed_tl_h")
+        want = want * sf if want else room * 0.5
+        return int(max(min(want, room - 180 * sf), 120 * sf))
+
+    def _ed_tl_card_resized(self):
+        """Remember how much of the timeline card isn't the timeline itself, once its layout has settled."""
+        c, card = self.ed_tl, self.ed_tl_card
+        if c.winfo_height() == int(c.cget("height")) and card.winfo_height() > c.winfo_height():
+            extras = card.winfo_height() - c.winfo_height()
+            if extras != getattr(self, "_tl_extras", None):
+                self._tl_extras = extras
+                self._ed_left_resized()
+
+    def _ed_left_resized(self):
+        if self.ed and getattr(self, "_geo_cache", None) and \
+                self._geo_cache[0][3] != self._ed_tl_limit(ctk.ScalingTracker.get_widget_scaling(self)):
+            self._ed_draw_timeline()
+
+    def _ed_reveal_row(self, k):
+        """Scroll the tracks so row k is in view."""
+        g = self._ed_geo()
+        if not g["vmax"] or k not in g["rows"]:
+            return
+        y0, y1 = g["rows"][k]
+        vt, vb = g["view"]
+        if y1 > vb:
+            self.ed_vscroll += y1 - vb
+        elif y0 < vt:
+            self.ed_vscroll -= vt - y0
+        else:
+            return
+        self._ed_draw_timeline()
 
     def _ed_timeline_resized(self):
         if not self.ed:
@@ -4549,13 +4670,13 @@ class App(ctk.CTk, *_DND_BASE):
             for q in (0.2, 0.4, 0.6, 0.8):
                 xm = self._ed_x(tm + step * q)
                 if g["x0"] <= xm <= g["x1"]:
-                    cv.create_line(xm, g["rh"] - 3 * sf, xm, g["rh"], fill=minor)
+                    cv.create_line(xm, g["rh"] - 3 * sf, xm, g["rh"], fill=minor, tags=("ruler",))
             tm += step
         while t <= self.ed_scroll + span:
             x = self._ed_x(t)
-            cv.create_line(x, g["rh"] - 7 * sf, x, g["rh"], fill=faint)
+            cv.create_line(x, g["rh"] - 7 * sf, x, g["rh"], fill=faint, tags=("ruler",))
             cv.create_text(x + 3 * sf, g["rh"] - 8 * sf, text=fmt_clock(t, step < 1), anchor="sw", fill=faint,
-                           font=font)
+                           font=font, tags=("ruler",))
             t += step
         # tracks: lane, name and the header buttons
         self.ed_strip_photos = []
@@ -4616,7 +4737,8 @@ class App(ctk.CTk, *_DND_BASE):
         links = ([("video", "+  Add video track")] if self.ed_info["has_video"] else []) + [
             ("audio", "+  Add audio track")]
         for kind, text in links:
-            cv.create_text(x, (ay0 + ay1) // 2, anchor="w", fill=self._ed_color(ACCENT_TEXT), font=fsemi, text=text)
+            cv.create_text(x, (ay0 + ay1) // 2, anchor="w", fill=self._ed_color(ACCENT_TEXT), font=fsemi, text=text,
+                           tags=("bottom",))
             mk = (fsemi, text)
             wtxt = self.__dict__.setdefault("_measures", {}).get(mk)
             if wtxt is None:
@@ -4692,7 +4814,7 @@ class App(ctk.CTk, *_DND_BASE):
         if self.ed_snap is not None and self.ed_drag:
             xs = self._ed_x(self.ed_snap)
             if g["x0"] <= xs <= g["x1"]:
-                last = list(g["rows"].values())[-1][1]
+                last = min(list(g["rows"].values())[-1][1], g["view"][1])
                 cv.create_line(xs, g["rh"] - 4, xs, last + 4, fill=self._ed_color(AMBER), width=2, dash=(4, 3))
         # scrollbar, when zoomed in
         sy0, sy1 = g["sb"]
@@ -4702,10 +4824,26 @@ class App(ctk.CTk, *_DND_BASE):
             ta = g["x0"] + w * self.ed_scroll / view
             tb = max(ta + 24 * sf, g["x0"] + w * (self.ed_scroll + self._ed_span()) / view)
             cv.create_line(g["x0"], (sy0 + sy1) / 2, g["x1"], (sy0 + sy1) / 2, fill=self._ed_color(HOVER),
-                           width=int(sy1 - sy0), capstyle="round")
+                           width=int(sy1 - sy0), capstyle="round", tags=("bottom",))
             cv.create_line(ta, (sy0 + sy1) / 2, tb, (sy0 + sy1) / 2, fill=self._ed_color(BORDER_STRONG),
-                           width=int(sy1 - sy0), capstyle="round")
+                           width=int(sy1 - sy0), capstyle="round", tags=("bottom",))
             self.ed_sb_thumb = (ta, tb)
+        if g["vmax"]:  # tracks scrolled up or down: hide what's outside the track area, show where we are
+            vt, vb = g["view"]
+            w = cv.winfo_width()
+            cv.create_rectangle(0, 0, w, vt - 1, fill=card, outline="", tags=("cover",))
+            cv.create_rectangle(0, vb, w, g["h"] + 2, fill=card, outline="", tags=("cover",))
+            cv.tag_raise("cover")
+            cv.tag_raise("ruler")
+            cv.tag_raise("bottom")
+            full = (vb - vt) + g["vmax"]
+            ya = vt + (vb - vt) * self.ed_vscroll / full
+            yb = vt + (vb - vt) * (self.ed_vscroll + vb - vt) / full
+            xv = w - 5 * sf
+            cv.create_line(xv, vt + 2, xv, vb - 2, fill=self._ed_color(HOVER), width=int(5 * sf), capstyle="round")
+            cv.create_line(xv, ya + 2, xv, max(yb - 2, ya + 18 * sf), fill=self._ed_color(BORDER_STRONG),
+                           width=int(5 * sf), capstyle="round")
+            self.ed_vsb = (xv, ya, yb)
         self._ed_draw_playhead()
 
     def _ed_draw_playhead(self):
@@ -4719,7 +4857,7 @@ class App(ctk.CTk, *_DND_BASE):
             return
         g = self._ed_geo()
         sf, col = g["sf"], self._ed_color(PLAYHEAD)
-        last = list(g["rows"].values())[-1][1]
+        last = min(list(g["rows"].values())[-1][1], g["view"][1])
         xp = self._ed_x(self.ed_t)
         if not g["x0"] - 2 <= xp <= g["x1"] + 2:
             return
@@ -4731,6 +4869,8 @@ class App(ctk.CTk, *_DND_BASE):
 
     def _ed_row(self, y):
         g = self._ed_geo()
+        if g["vmax"] and not g["view"][0] <= y < g["view"][1]:
+            return "add" if g["add"][0] <= y <= g["add"][1] else None
         for k, (y0, y1) in g["rows"].items():
             if y0 <= y <= y1:
                 return k
@@ -4747,6 +4887,9 @@ class App(ctk.CTk, *_DND_BASE):
             self._ed_stop_playback(show_frame=False)
         g = self._ed_geo()
         self.ed_snap_ph = self.ed_t
+        if g["vmax"] and e.x >= self.ed_tl.winfo_width() - 12 * g["sf"] and g["view"][0] <= e.y <= g["view"][1]:
+            self.ed_drag = ("vsb", e.y, self.ed_vscroll)
+            return
         if self.ed_zoom > 1.001 and g["sb"][0] - 3 <= e.y <= g["sb"][1] + 3 and e.x >= g["x0"]:
             ta, tb = getattr(self, "ed_sb_thumb", (0, 0))
             if not ta <= e.x <= tb:  # jump there, then drag
@@ -4823,6 +4966,14 @@ class App(ctk.CTk, *_DND_BASE):
             return
         kind = self.ed_drag[0]
         E = editor_engine
+        if kind == "vsb":
+            g = self._ed_geo()
+            vt, vb = g["view"]
+            full = (vb - vt) + g["vmax"]
+            self.ed_vscroll = min(max(self.ed_drag[2] + (e.y - self.ed_drag[1]) * full / max(vb - vt, 1), 0),
+                                  g["vmax"])
+            self._ed_draw_timeline()
+            return
         if kind == "sb":
             g = self._ed_geo()
             self.ed_scroll = self.ed_drag[2] + (e.x - self.ed_drag[1]) * self._ed_view_len() / max(g["x1"] - g["x0"], 1)
@@ -5714,6 +5865,7 @@ class App(ctk.CTk, *_DND_BASE):
         self._ed_push(None)
         key = E.add_video_track(self.ed) if kind == "video" else E.add_audio_track(self.ed)
         self._ed_timeline_resized()
+        self._ed_reveal_row(key)
         if kind == "video":
             self.show_toast(f"Added {self._ed_track_name(key)}. Its clips play on top of the tracks below.")
 
@@ -6555,6 +6707,8 @@ class App(ctk.CTk, *_DND_BASE):
     def _set_appearance(self, value):
         ctk.set_appearance_mode(value)
         self.save_settings()
+        if getattr(self, "ed_splitter_paint", None):
+            self.after(50, self.ed_splitter_paint)
         if self.ed:
             self.after(50, self._ed_changed)
 

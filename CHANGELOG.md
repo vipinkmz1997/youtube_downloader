@@ -12,6 +12,9 @@
   at a time, each showing a short summary of what's set)
 - Thin dropdown arrows, clearly highlighted choices and easier-to-read switches in the light theme
 - A new logo and app icon
+- Drag the handle between the preview and the timeline to give either one more room (double-click it to reset;
+  the app remembers your choice). With many tracks, the timeline scrolls up and down with the mouse wheel
+  instead of squeezing the preview (Shift+wheel still moves through time)
 
 ## 2.0.0 (2026-12-23)
 
