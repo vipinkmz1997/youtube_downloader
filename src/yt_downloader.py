@@ -3,13 +3,14 @@ YouTube Downloader — a modern desktop app built on yt-dlp + CustomTkinter.
 
 Features: link preview with thumbnail, real quality list with size estimates,
 playlist picker, audio extraction (MP3/M4A/OPUS/FLAC/WAV), subtitles,
+a video editor (trim, cut, crop, rotate, speed, sound, look, export),
 thumbnail + metadata embedding, SponsorBlock, trimming, a download queue with
 parallel downloads, history, clipboard detection, batch links, themes and more.
 
 Only download videos you own or have permission to download.
 """
 
-__version__ = "1.0.0"
+__version__ = "2.0.0"
 
 import io
 import json
@@ -36,9 +37,10 @@ DATA_DIR = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"
 
 try:
     import customtkinter as ctk
-    from PIL import Image, ImageDraw
-    import yt_dlp
-    from yt_dlp.utils import download_range_func, parse_duration, sanitize_filename
+    from PIL import Image, ImageDraw, ImageTk
+    import importlib.util
+    if importlib.util.find_spec("yt_dlp") is None:
+        raise ImportError("No module named 'yt_dlp'")
 except ImportError as exc:  # friendly message when launched by double-click
     _r = tk.Tk()
     _r.withdraw()
@@ -54,6 +56,24 @@ try:
     DrawEngine.preferred_drawing_method = "circle_shapes"
 except ImportError:
     pass
+
+try:  # drag and drop of files from Explorer (optional: the app works without it)
+    from tkinterdnd2 import DND_FILES, TkinterDnD
+    _DND_BASE = (TkinterDnD.DnDWrapper,)
+except ImportError:
+    DND_FILES, TkinterDnD, _DND_BASE = None, None, ()
+
+VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi", ".wmv", ".flv", ".ts", ".mpg", ".mpeg", ".3gp"}
+SOUND_EXTS = {".mp3", ".m4a", ".aac", ".wav", ".flac", ".opus", ".ogg", ".wma"}
+SUB_EXTS = {".srt", ".vtt", ".ass", ".ssa"}
+
+
+def file_kind(path):
+    ext = os.path.splitext(path)[1].lower()
+    if ext == editor_engine.PROJECT_EXT:
+        return "project"
+    return "video" if ext in VIDEO_EXTS else "sound" if ext in SOUND_EXTS else "subs" if ext in SUB_EXTS else "other"
+
 
 # ----------------------------------------------------------------- constants
 SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
@@ -89,6 +109,7 @@ def _locate_ffmpeg():
 
 
 HAS_FFMPEG = _locate_ffmpeg()
+import editor_engine  # noqa: E402  (needs ffmpeg on PATH, set just above)
 
 
 def _migrate_old_data():
@@ -99,11 +120,55 @@ def _migrate_old_data():
     for name in ("settings.json", "history.json", "unfinished.json"):
         if os.path.isfile(os.path.join(old, name)):
             shutil.copy2(os.path.join(old, name), os.path.join(DATA_DIR, name))
-try:  # number of websites yt-dlp can download from (excluding the generic fallback)
-    SITE_COUNT = sum(1 for ie in yt_dlp.extractor.gen_extractor_classes()
-                     if ie.ie_key() != "Generic" and getattr(ie, "_WORKING", True))
-except Exception:
-    SITE_COUNT = 1800
+# yt-dlp takes a moment to load, so it is loaded in the background after the window appears (or on first use)
+yt_dlp = None
+_YTDLP_LOCK = threading.Lock()
+
+
+def _ytdlp():
+    global yt_dlp
+    if yt_dlp is None:
+        with _YTDLP_LOCK:
+            if yt_dlp is None:
+                import importlib
+                mod = importlib.import_module("yt_dlp")
+                importlib.import_module("yt_dlp.utils")
+                yt_dlp = mod
+    return yt_dlp
+
+
+def download_range_func(*a, **k):
+    return _ytdlp().utils.download_range_func(*a, **k)
+
+
+def parse_duration(*a, **k):
+    return _ytdlp().utils.parse_duration(*a, **k)
+
+
+def sanitize_filename(*a, **k):
+    return _ytdlp().utils.sanitize_filename(*a, **k)
+
+
+def count_sites():
+    """Number of websites yt-dlp can download from (excluding the generic fallback)."""
+    try:
+        return sum(1 for ie in _ytdlp().extractor.gen_extractor_classes()
+                   if ie.ie_key() != "Generic" and getattr(ie, "_WORKING", True))
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+SITE_COUNT = 1800  # replaced by the real number, remembered from the last run
+
+
+def ytdlp_version():
+    if yt_dlp is not None:
+        return yt_dlp.version.__version__
+    try:
+        import importlib.metadata
+        return importlib.metadata.version("yt-dlp")
+    except Exception:  # noqa: BLE001
+        return "?"
 PROJECT_URL = "https://github.com/vipinkmz1997/youtube_downloader"
 SUPPORTED_LIST_URL = "https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md"
 
@@ -190,6 +255,7 @@ AMBER = ("#B54708", "#FDB022")
 AMBER_SOFT = ("#FEF3E2", "#2A2010")
 TOAST_BG = ("#14161B", "#F4F5F7")
 TOAST_FG = ("#FFFFFF", "#0E1116")
+PREVIEW_BG = "#0B0D11"
 
 
 # ------------------------------------------------------------------- helpers
@@ -226,6 +292,17 @@ def fmt_duration(s):
     h, rem = divmod(s, 3600)
     m, s = divmod(rem, 60)
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def fmt_clock(s, tenths=True):
+    """0:07.5 / 1:02:03.4 style time for the editor."""
+    s = max(float(s or 0), 0.0)
+    if not tenths:
+        s = round(s)
+    h, rem = divmod(s, 3600)
+    m, sec = divmod(rem, 60)
+    secs = f"{sec:04.1f}" if tenths else f"{int(sec):02d}"
+    return f"{int(h)}:{int(m):02d}:{secs}" if h else f"{int(m)}:{secs}"
 
 
 def fmt_date(d):
@@ -375,6 +452,88 @@ def _draw_icon(name, rgba, px):
         line([(36, 20), (80, 12)], 11)
         d.ellipse(P((14, 60), (40, 84)), fill=255)
         d.ellipse(P((58, 52), (84, 76)), fill=255)
+    elif name == "scissors":
+        d.ellipse(P((8, 62), (38, 92)), outline=255, width=int(9 * k))
+        d.ellipse(P((62, 62), (92, 92)), outline=255, width=int(9 * k))
+        line([(32, 66), (78, 8)], 9)
+        line([(68, 66), (22, 8)], 9)
+    elif name == "split":
+        line([(50, 8), (50, 92)], 9)
+        d.polygon(P((38, 34), (38, 66), (14, 50)), fill=255)
+        d.polygon(P((62, 34), (62, 66), (86, 50)), fill=255)
+    elif name == "undo":
+        d.arc(P((22, 26), (90, 94)), start=200, end=450, fill=255, width=int(10 * k))
+        d.polygon(P((6, 44), (40, 24), (40, 64)), fill=255)
+    elif name == "redo":
+        d.arc(P((10, 26), (78, 94)), start=90, end=340, fill=255, width=int(10 * k))
+        d.polygon(P((94, 44), (60, 24), (60, 64)), fill=255)
+    elif name in ("zoom_in", "zoom_out"):
+        d.ellipse(P((8, 8), (68, 68)), outline=255, width=int(9 * k))
+        line([(62, 62), (90, 90)], 12)
+        line([(24, 38), (52, 38)], 8)
+        if name == "zoom_in":
+            line([(38, 24), (38, 52)], 8)
+    elif name == "save":
+        d.rounded_rectangle(P((10, 10), (90, 90)), radius=int(12 * k), outline=255, width=int(9 * k))
+        d.rectangle(P((30, 10), (66, 34)), fill=255)
+        d.rounded_rectangle(P((28, 56), (72, 90)), radius=int(4 * k), outline=255, width=int(8 * k))
+    elif name == "image":
+        d.rounded_rectangle(P((6, 14), (94, 86)), radius=int(12 * k), outline=255, width=int(9 * k))
+        d.polygon(P((16, 78), (40, 46), (58, 66), (68, 56), (86, 78)), fill=255)
+        d.ellipse(P((60, 24), (76, 40)), fill=255)
+    elif name == "transition":
+        d.polygon(P((8, 16), (50, 50), (8, 84)), fill=255)
+        d.polygon(P((92, 16), (50, 50), (92, 84)), fill=255)
+    elif name == "text":
+        line([(14, 16), (86, 16)], 12)
+        line([(50, 16), (50, 88)], 12)
+    elif name == "rotate":
+        d.arc(P((12, 16), (84, 88)), start=120, end=400, fill=255, width=int(10 * k))
+        d.polygon(P((62, 4), (94, 26), (60, 44)), fill=255)
+    elif name == "flip":
+        line([(50, 6), (50, 94)], 6)
+        d.polygon(P((40, 20), (40, 80), (6, 80)), fill=255)
+        d.polygon(P((60, 20), (60, 80), (94, 80)), outline=255, width=int(7 * k))
+    elif name == "trash":
+        line([(12, 22), (88, 22)], 9)
+        line([(38, 20), (40, 8), (60, 8), (62, 20)], 8)
+        d.polygon(P((20, 30), (80, 30), (74, 92), (26, 92)), outline=255, width=int(8 * k))
+        line([(42, 44), (42, 78)], 7)
+        line([(58, 44), (58, 78)], 7)
+    elif name in ("speaker", "speaker_off"):
+        d.polygon(P((8, 36), (28, 36), (52, 14), (52, 86), (28, 64), (8, 64)), fill=255)
+        if name == "speaker":
+            d.arc(P((44, 28), (76, 72)), start=-55, end=55, fill=255, width=int(8 * k))
+            d.arc(P((44, 12), (96, 88)), start=-55, end=55, fill=255, width=int(8 * k))
+        else:
+            line([(64, 34), (92, 66)], 9)
+            line([(92, 34), (64, 66)], 9)
+    elif name == "plus":
+        line([(50, 14), (50, 86)], 12)
+        line([(14, 50), (86, 50)], 12)
+    elif name == "copy":
+        d.rounded_rectangle(P((30, 30), (90, 90)), radius=9 * k, outline=255, width=int(8 * k))
+        line([(14, 66), (14, 22), (22, 12), (66, 12)], 8)
+    elif name == "select_all":
+        d.rounded_rectangle(P((10, 10), (90, 90)), radius=10 * k, outline=255, width=int(7 * k))
+        d.rounded_rectangle(P((28, 34), (72, 66)), radius=4 * k, fill=255)
+    elif name == "cc":
+        d.rounded_rectangle(P((6, 18), (94, 82)), radius=12 * k, outline=255, width=int(8 * k))
+        line([(22, 42), (36, 42)], 8)
+        line([(46, 42), (78, 42)], 8)
+        line([(22, 60), (50, 60)], 8)
+        line([(60, 60), (78, 60)], 8)
+    elif name == "close":
+        line([(22, 22), (78, 78)], 12)
+        line([(78, 22), (22, 78)], 12)
+    elif name == "magnet":
+        d.arc(P((14, 22), (86, 94)), start=0, end=180, fill=255, width=int(20 * k))
+        d.rectangle(P((14, 8), (34, 58)), fill=255)
+        d.rectangle(P((66, 8), (86, 58)), fill=255)
+    elif name == "chev_left":
+        line([(64, 14), (30, 50), (64, 86)], 12)
+    elif name == "chev_right":
+        line([(36, 14), (70, 50), (36, 86)], 12)
     mask = mask.resize((px * 2, px * 2), Image.LANCZOS)
     img = Image.new("RGBA", mask.size, rgba)
     img.putalpha(mask)
@@ -481,6 +640,27 @@ class Job:
         if c.get("sponsorblock"):
             s += " · no sponsors"
         return s
+
+
+class ExportJob(Job):
+    """An editor export. It runs in the queue like a download, but isn't kept between sessions."""
+
+    def __init__(self, info, edit, out):
+        super().__init__("", os.path.basename(out), {"kind": "Edit", "folder": os.path.dirname(out)})
+        self.info, self.edit, self.out = info, edit, out
+        self.detail = "Waiting to export"
+
+    def summary(self):
+        e = self.edit
+        bits = [f"Edit · {e['format']}"]
+        if e["format"] != "MP3" and e["quality"] not in ("Same as original",):
+            bits.append(e["quality"].split(" (")[0])
+        if e["aspect"] != "Original":
+            bits.append(f"crop {e['aspect']}")
+        if e["speed"] != 1.0:
+            bits.append(f"{e['speed']:g}×")
+        bits.append(fmt_clock(editor_engine.output_duration(e), False))
+        return " · ".join(bits)
 
 
 def build_opts(job, settings, progress_hook, pp_hook):
@@ -591,6 +771,8 @@ def write_theme(body_font):
                               button_hover_color=L(HOVER), text_color=L(TEXT), text_color_disabled=L(FAINT))
     t["CTkComboBox"].update(corner_radius=10, border_width=1, fg_color=L(INPUT), border_color=L(INPUT_BORDER),
                             button_color=L(INPUT_BORDER), button_hover_color=L(BORDER_STRONG), text_color=L(TEXT))
+    t["CTkSlider"].update(fg_color=L(TRACK), progress_color=L(ACCENT), button_color=L(ACCENT),
+                          button_hover_color=L(ACCENT_HOVER))
     t["CTkScrollbar"].update(button_color=L(SCROLL), button_hover_color=L(FAINT))
     t["CTkSegmentedButton"].update(corner_radius=10, border_width=3, fg_color=L(INPUT), selected_color=L(SEG_SEL),
                                    selected_hover_color=L(SEG_SEL), unselected_color=L(INPUT),
@@ -666,6 +848,146 @@ class Tooltip:
             self.tip = None
 
 
+class PopupMenu:
+    """Right-click menu in the app's own style: a rounded card with icons, shortcut hints and hover rows.
+    Items are dicts {label, icon, command, hint, enabled, danger}, or None for a divider line."""
+
+    KEY = "#010203"  # see-through colour, so the card's rounded corners show what's behind
+
+    def __init__(self, app):
+        self.app = app
+        self.win = None
+        self.rows = []
+        self.hot = -1
+
+    def show(self, x_root, y_root, items):
+        self.close()
+        app = self.app
+        w = tk.Toplevel(app)
+        w.withdraw()
+        w.overrideredirect(True)
+        w.attributes("-topmost", True)
+        w.configure(bg=self.KEY)
+        try:
+            w.attributes("-transparentcolor", self.KEY)
+        except tk.TclError:
+            pass
+        card = ctk.CTkFrame(w, fg_color=CARD, bg_color=self.KEY, border_color=BORDER_STRONG, border_width=1,
+                            corner_radius=12)
+        card.pack()
+        pad = ctk.CTkFrame(card, fg_color="transparent")
+        pad.pack(padx=6, pady=6)
+        self.rows = []
+        for it in items:
+            if it is None:
+                line = BORDER_STRONG[1] if ctk.get_appearance_mode() == "Dark" else BORDER[0]
+                tk.Frame(pad, height=1, bg=line, bd=0, highlightthickness=0).pack(fill="x", padx=12, pady=5)
+                continue
+            on = it.get("enabled", True)
+            col = (RED if it.get("danger") else TEXT2) if on else FAINT
+            row = ctk.CTkFrame(pad, fg_color="transparent", corner_radius=8, height=34, width=232)
+            row.pack(fill="x")
+            row.pack_propagate(False)
+            ctk.CTkLabel(row, text="", image=app.icon(it["icon"], 15, col) if it.get("icon") else None, width=20
+                         ).pack(side="left", padx=(10, 8))
+            ctk.CTkLabel(row, text=it["label"], font=app.F["body"],
+                         text_color=(RED if it.get("danger") else TEXT) if on else FAINT, anchor="w"
+                         ).pack(side="left")
+            if it.get("hint"):
+                ctk.CTkLabel(row, text=it["hint"], font=app.F["small"], text_color=FAINT).pack(side="right",
+                                                                                               padx=(12, 10))
+            self.rows.append((row, it, on))
+        self.win, self.hot = w, -1
+        w.bind("<Motion>", self._motion)
+        w.bind("<Leave>", lambda e: self._light(-1))
+        w.bind("<ButtonRelease-1>", self._release)
+        w.bind("<ButtonPress-1>", self._press_outside)
+        w.bind("<ButtonPress-3>", self._press_outside)
+        w.bind("<Escape>", lambda e: self.close())
+        w.bind("<Up>", lambda e: self._step(-1))
+        w.bind("<Down>", lambda e: self._step(1))
+        w.bind("<Return>", lambda e: self._run(self.hot))
+        self.had_focus = False
+        w.bind("<FocusIn>", lambda e: setattr(self, "had_focus", True))
+        w.bind("<FocusOut>", lambda e: w.after(80, lambda: self._focus_lost(w)))
+        w.update_idletasks()
+        ww, wh = w.winfo_reqwidth(), w.winfo_reqheight()
+        sw, sh = app.winfo_screenwidth(), app.winfo_screenheight()
+        x = min(x_root + 2, sw - ww - 4)
+        y = y_root + 2 if y_root + wh + 8 < sh else max(4, y_root - wh - 2)
+        w.geometry(f"+{x}+{y}")
+        w.deiconify()
+        w.lift()
+        w.focus_force()
+        try:
+            w.grab_set()
+        except tk.TclError:
+            pass
+
+    def _row_at(self, x_root, y_root):
+        for n, (row, _, _) in enumerate(self.rows):
+            rx, ry = row.winfo_rootx(), row.winfo_rooty()
+            if rx <= x_root < rx + row.winfo_width() and ry <= y_root < ry + row.winfo_height():
+                return n
+        return -1
+
+    def _light(self, n):
+        if n == self.hot or not self.win:
+            return
+        if 0 <= self.hot < len(self.rows):
+            self.rows[self.hot][0].configure(fg_color="transparent")
+        self.hot = n
+        if 0 <= n < len(self.rows) and self.rows[n][2]:
+            self.rows[n][0].configure(fg_color=HOVER)
+            self.win.configure(cursor="hand2")
+        else:
+            self.win.configure(cursor="")
+
+    def _step(self, d):
+        ok = [n for n, r in enumerate(self.rows) if r[2]]
+        if ok:
+            pos = ok.index(self.hot) + d if self.hot in ok else (0 if d > 0 else -1)
+            self._light(ok[pos % len(ok)])
+
+    def _motion(self, e):
+        self._light(self._row_at(e.x_root, e.y_root))
+
+    def _inside(self, x_root, y_root):
+        w = self.win
+        return w and w.winfo_rootx() <= x_root < w.winfo_rootx() + w.winfo_width() \
+            and w.winfo_rooty() <= y_root < w.winfo_rooty() + w.winfo_height()
+
+    def _press_outside(self, e):
+        if not self._inside(e.x_root, e.y_root):
+            self.close()
+
+    def _release(self, e):
+        if self._inside(e.x_root, e.y_root):
+            self._run(self._row_at(e.x_root, e.y_root))
+
+    def _focus_lost(self, w):
+        # only when this menu had focus and the person moved to another program
+        if self.win is w and self.had_focus and w.focus_get() is None:
+            self.close()
+
+    def _run(self, n):
+        if not (0 <= n < len(self.rows)) or not self.rows[n][2]:
+            return
+        cmd = self.rows[n][1].get("command")
+        self.close()
+        if cmd:
+            self.app.after(10, cmd)
+
+    def close(self):
+        if self.win:
+            try:
+                self.win.grab_release()
+                self.win.destroy()
+            except tk.TclError:
+                pass
+        self.win, self.rows, self.hot = None, [], -1
+
+
 class NavItem(ctk.CTkFrame):
     """Sidebar navigation entry with icon, label, active state and a count badge."""
 
@@ -725,19 +1047,25 @@ STATUS_STYLE = {
 }
 
 
-class App(ctk.CTk):
+class App(ctk.CTk, *_DND_BASE):
     def __init__(self):
         self.settings = {**DEFAULT_SETTINGS, **load_json(SETTINGS_FILE, {})}
-        probe = tk.Tk()
-        probe.withdraw()
-        fams = set(tkfont.families(probe))
-        probe.destroy()
-        self.fonts = {
-            "text": pick_font(fams, "Segoe UI Variable Text", "Segoe UI"),
-            "semi": pick_font(fams, "Segoe UI Variable Text Semibold", "Segoe UI Semibold", "Segoe UI"),
-            "display": pick_font(fams, "Segoe UI Variable Display Semib", "Segoe UI Semibold", "Segoe UI"),
-            "small": pick_font(fams, "Segoe UI Variable Small Semibol", "Segoe UI Semibold", "Segoe UI"),
-        }
+        global SITE_COUNT
+        SITE_COUNT = self.settings.get("site_count") or SITE_COUNT
+        fonts = self.settings.get("fonts")
+        if not (isinstance(fonts, dict) and set(fonts) == {"text", "semi", "display", "small"}):
+            probe = tk.Tk()  # which fonts this PC has (checked once, then remembered)
+            probe.withdraw()
+            fams = set(tkfont.families(probe))
+            probe.destroy()
+            fonts = {
+                "text": pick_font(fams, "Segoe UI Variable Text", "Segoe UI"),
+                "semi": pick_font(fams, "Segoe UI Variable Text Semibold", "Segoe UI Semibold", "Segoe UI"),
+                "display": pick_font(fams, "Segoe UI Variable Display Semib", "Segoe UI Semibold", "Segoe UI"),
+                "small": pick_font(fams, "Segoe UI Variable Small Semibol", "Segoe UI Semibold", "Segoe UI"),
+            }
+            self.settings["fonts"] = fonts
+        self.fonts = fonts
         ctk.set_appearance_mode(self.settings["appearance"])
         try:
             ctk.set_default_color_theme(write_theme(self.fonts["text"]))
@@ -796,36 +1124,220 @@ class App(ctk.CTk):
         container.grid_rowconfigure(0, weight=1)
         container.grid_columnconfigure(0, weight=1)
         self.pages = {}
+        self.page_builders = {}
+        # editor state used before the Editor page is built
+        self.ed, self.ed_info, self.ed_token, self.ed_playing = None, None, 0, False
         for name, builder in (("download", self._build_download_page),
                               ("queue", self._build_queue_page),
                               ("history", self._build_history_page),
+                              ("editor", self._build_editor_page),
                               ("settings", self._build_settings_page)):
             frame = ctk.CTkFrame(container, fg_color=BG, corner_radius=0)
             frame.grid(row=0, column=0, sticky="nsew")
-            builder(frame)
             self.pages[name] = frame
+            if name in ("download", "queue"):
+                builder(frame)
+            else:  # built right after the window appears, or when first opened
+                self.page_builders[name] = builder
 
         self.toast = ctk.CTkLabel(self, text="", corner_radius=12, fg_color=TOAST_BG, text_color=TOAST_FG,
                                   font=self.F["body_semi"], height=44)
 
         self._build_context_menu()
+        self._setup_drop()
         self.bind("<Control-Return>", lambda e: self.add_current())
         self.bind("<Control-l>", lambda e: (self.url_entry.focus_set(), self.url_entry.select_range(0, "end")))
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self.show_page("download")
         self.restore_unfinished()
         self.after(100, self.poll)
+        self.after(250, self._build_next_page)
+
+    def _ensure_page(self, name):
+        builder = self.page_builders.pop(name, None)
+        if builder:
+            frame = self.pages[name]
+            frame.grid_remove()  # built while hidden: no redraws while it fills up
+            builder(frame)
+            frame.grid()
+            self.pages[self.current_page].tkraise()
+
+    def _build_next_page(self):
+        """Build one page that isn't built yet, then let the window breathe before the next."""
+        for name in ("editor", "history", "settings"):
+            if name in self.page_builders:
+                self._ensure_page(name)
+                self.after(60, self._build_next_page)
+                return
+        self.after(600, self._warm_up)  # all built: now load yt-dlp in the background for the first download
+
+    def _warm_up(self):
+        def work():
+            if self.settings.get("site_count"):
+                _ytdlp()
+                return
+            n = count_sites()
+            if n:
+                self.settings["site_count"] = n
+
+        threading.Thread(target=work, daemon=True).start()
+
+    # ------------------------------------------------------ dropping files from Explorer
+    def _setup_drop(self):
+        self.drop_ok = False
+        if TkinterDnD is None:
+            return
+        try:
+            TkinterDnD._require(self)
+            self.drop_target_register(DND_FILES)
+        except Exception:  # noqa: BLE001  (the library could not load: the app works without it)
+            return
+        self.drop_ok = True
+        self.drop_hint = ctk.CTkLabel(self, text="", corner_radius=12, fg_color=ACCENT, text_color="#FFFFFF",
+                                      font=self.F["body_semi"], height=42)
+        self.drop_files = []
+        self.dnd_bind("<<DropEnter>>", self._drop_enter)
+        self.dnd_bind("<<DropPosition>>", self._drop_position)
+        self.dnd_bind("<<DropLeave>>", self._drop_leave)
+        self.dnd_bind("<<Drop>>", self._drop)
+
+    def _drop_paths(self, data):
+        try:
+            return [os.path.normpath(p) for p in self.tk.splitlist(data or "")]
+        except tk.TclError:
+            return []
+
+    def _drop_target(self, x_root, y_root):
+        """Where a drop at this point lands: ("track", row, T), ("editor",) or ("app",)."""
+        if self.current_page == "editor" and self.ed:
+            tl = self.ed_tl
+            x, y = x_root - tl.winfo_rootx(), y_root - tl.winfo_rooty()
+            if 0 <= x < tl.winfo_width() and 0 <= y < tl.winfo_height():
+                row = self._ed_row(y)
+                if row and row not in ("add", "s", "t"):
+                    return ("track", row, self._ed_T_at(max(x, self._ed_geo()["x0"])))
+            return ("editor",)
+        return ("app",)
+
+    def _drop_plan(self, paths, x_root, y_root):
+        """(what the hint says, what the drop does) for these files at this point."""
+        files = [p for p in paths if os.path.isfile(p)]
+        if paths and not files:
+            return "Drop a file, not a folder", None
+        if not editor_engine.available():
+            return "The editor needs ffmpeg. Run Install.bat again to add it.", None
+        if not files:  # Windows may only say what's being dragged once it's dropped
+            return "Drop to open in the editor", ("unknown",)
+        p = files[0]
+        kind = file_kind(p)
+        if kind == "project":
+            return f"Drop to open the project {shorten(os.path.basename(p), 40)}", ("project", p)
+        has_v = bool(self.ed) and self.ed_info["has_video"]
+        if kind == "subs":
+            if has_v:
+                return "Drop to add these subtitles", ("subs", p)
+            return "Open a video first, then drop its subtitles on it", None
+        if kind == "other":
+            return "That isn't a video, song or subtitle file", None
+        if not self.ed:
+            return f"Drop to open {shorten(os.path.basename(p), 40)} in the editor", ("open", p)
+        where = self._drop_target(x_root, y_root)
+        if where[0] == "track":
+            row, T = where[1], where[2]
+            name = self._ed_track_name(row)
+            if row[0] == "v" and kind == "video" and has_v:
+                return f"Drop to add it to {name} at {fmt_clock(T)}", ("video", p, row, T)
+            if row[0] == "a":
+                what = "its sound" if kind == "video" else "it"
+                return f"Drop to add {what} to {name} at {fmt_clock(T)}", ("sound", p, row, T)
+            return "Sound goes on an audio track: drop it on Audio 1", None
+        return f"Drop to open {shorten(os.path.basename(p), 32)} or add it to your edit", ("choose", p, kind)
+
+    def _drop_show(self, text, x_root=None, y_root=None, plan=None):
+        self.drop_hint.configure(text=f"   {text}   ",
+                                 fg_color=ACCENT if plan else ("#475467", "#3A404C"))
+        self.drop_hint.place(relx=0.5, rely=1.0, y=-26, anchor="s")
+        self.drop_hint.lift()
+        if self.ed:
+            cv = self.ed_tl
+            cv.delete("drop")
+            if plan and plan[0] in ("video", "sound"):
+                g = self._ed_geo()
+                y0, y1 = g["rows"][plan[2]]
+                x = self._ed_x(plan[3])
+                acc = self._ed_color(ACCENT)
+                cv.create_rectangle(g["x0"] - 4 * g["sf"], y0, g["x1"] + 4 * g["sf"], y1, outline=acc,
+                                    width=2, dash=(6, 4), tags=("drop",))
+                cv.create_line(x, y0 - 4, x, y1 + 4, fill=acc, width=3, tags=("drop",))
+
+    def _drop_clear(self):
+        self.drop_hint.place_forget()
+        if self.ed:
+            self.ed_tl.delete("drop")
+
+    def _drop_enter(self, e):
+        self.drop_files = self._drop_paths(e.data)
+        return self._drop_position(e)
+
+    def _drop_position(self, e):
+        text, plan = self._drop_plan(self.drop_files, e.x_root, e.y_root)
+        self._drop_show(text, e.x_root, e.y_root, plan)
+        return e.action if plan else "refuse_drop"
+
+    def _drop_leave(self, e):
+        self._drop_clear()
+        return e.action
+
+    def _drop(self, e):
+        self._drop_clear()
+        paths = self._drop_paths(e.data)
+        self.handle_drop(paths, e.x_root, e.y_root)
+        return e.action
+
+    def handle_drop(self, paths, x_root, y_root):
+        self._ensure_page("editor")
+        text, plan = self._drop_plan(paths, x_root, y_root)
+        if not plan or plan[0] == "unknown":
+            if paths:
+                self.show_toast(text if not plan else "Nothing to open there", 4000)
+            return
+        files = [p for p in paths if os.path.isfile(p)]
+        if len(files) > 1:
+            self.show_toast("Dropped several files: using the first one", 3500)
+        kind = plan[0]
+        if kind == "open":
+            self.ed_load(plan[1])
+        elif kind == "project":
+            self.ed_open_project(plan[1])
+        elif kind == "subs":
+            self.show_page("editor")
+            self._ed_read_sub_file(plan[1])
+        elif kind == "video":
+            self._ed_add_video_path(plan[1], plan[3], plan[2])
+        elif kind == "sound":
+            self._ed_add_audio_path(plan[1], plan[3], plan[2])
+        elif kind == "choose":
+            p, fk = plan[1], plan[2]
+            self.show_page("editor")
+            name = shorten(os.path.basename(p), 30)
+            items = [{"label": f"Open {name}", "icon": "folder", "hint": "New edit",
+                      "command": lambda: self.ed_load(p)}, None]
+            if fk == "video" and self.ed_info["has_video"]:
+                end = editor_engine.clip_end(self.ed, self.ed["clips"][-1], "v") if self.ed["clips"] else 0.0
+                items += [{"label": "Add to the end of Video 1", "icon": "video",
+                           "command": lambda: self._ed_add_video_path(p, end, "v")},
+                          {"label": "Add on a new video track", "icon": "plus", "hint": "At the playhead",
+                           "command": lambda: self._ed_drop_new_track(p)}]
+            items.append({"label": "Add its sound to Audio 1" if fk == "video" else "Add to Audio 1",
+                          "icon": "music", "hint": "At the playhead",
+                          "command": lambda: self._ed_add_audio_path(p, self.ed_t, "a0")})
+            self.popup.show(x_root, y_root, items)
 
     # ------------------------------------------------------ right-click menu
     def _build_context_menu(self):
         """Cut / Copy / Paste / Select all on every text field and text box."""
-        self.ctx_menu = tk.Menu(self, tearoff=0, font=(self.fonts["text"], 10), relief="flat", bd=1,
-                                activeborderwidth=0)
+        self.popup = PopupMenu(self)
         self.ctx_target = None
-        for label, action in (("Cut", "<<Cut>>"), ("Copy", "<<Copy>>"), ("Paste", "<<Paste>>")):
-            self.ctx_menu.add_command(label=label, command=lambda a=action: self._ctx_do(a))
-        self.ctx_menu.add_separator()
-        self.ctx_menu.add_command(label="Select all", command=lambda: self._ctx_do("select_all"))
         self.bind_class("Entry", "<Button-3>", self._ctx_show, add="+")
         self.bind_class("Text", "<Button-3>", self._ctx_show, add="+")
 
@@ -841,18 +1353,17 @@ class App(ctk.CTk):
             has_clip = bool(self.clipboard_get())
         except tk.TclError:
             has_clip = False
-        dark = ctk.get_appearance_mode() == "Dark"
-        self.ctx_menu.configure(bg="#1A1D24" if dark else "#FFFFFF", fg="#ECEEF2" if dark else "#0E1116",
-                                activebackground="#2A2D7A" if dark else "#E9E8FD",
-                                activeforeground="#FFFFFF" if dark else "#0E1116",
-                                disabledforeground="#5A606C" if dark else "#A0A6B1")
-        self.ctx_menu.entryconfigure("Cut", state="normal" if editable and has_sel else "disabled")
-        self.ctx_menu.entryconfigure("Copy", state="normal" if has_sel else "disabled")
-        self.ctx_menu.entryconfigure("Paste", state="normal" if editable and has_clip else "disabled")
-        try:
-            self.ctx_menu.tk_popup(event.x_root, event.y_root)
-        finally:
-            self.ctx_menu.grab_release()
+        self.popup.show(event.x_root, event.y_root, [
+            {"label": "Cut", "icon": "scissors", "hint": "Ctrl+X", "enabled": editable and has_sel,
+             "command": lambda: self._ctx_do("<<Cut>>")},
+            {"label": "Copy", "icon": "copy", "hint": "Ctrl+C", "enabled": has_sel,
+             "command": lambda: self._ctx_do("<<Copy>>")},
+            {"label": "Paste", "icon": "paste", "hint": "Ctrl+V", "enabled": editable and has_clip,
+             "command": lambda: self._ctx_do("<<Paste>>")},
+            None,
+            {"label": "Select all", "icon": "select_all", "hint": "Ctrl+A",
+             "command": lambda: self._ctx_do("select_all")},
+        ])
         return "break"
 
     def _ctx_do(self, action):
@@ -1106,12 +1617,14 @@ class App(ctk.CTk):
         self.caption(sb, "Menu").pack(anchor="w", padx=26, pady=(0, 8))
         self.nav = {}
         for key, label, ic in (("download", "Download", "download"), ("queue", "Queue", "queue"),
-                               ("history", "History", "history"), ("settings", "Settings", "settings")):
+                               ("history", "History", "history"), ("editor", "Editor", "scissors"),
+                               ("settings", "Settings", "settings")):
             item = NavItem(sb, self, label, ic, lambda k=key: self.show_page(k))
             item.pack(fill="x", padx=14, pady=2)
             self.nav[key] = item
 
     def show_page(self, name):
+        self._ensure_page(name)
         self.pages[name].tkraise()
         self.current_page = name
         for k, item in self.nav.items():
@@ -1422,7 +1935,7 @@ class App(ctk.CTk):
         if self.settings.get("cookies_browser", "None") != "None":
             opts["cookiesfrombrowser"] = (self.settings["cookies_browser"].lower(),)
         try:
-            with yt_dlp.YoutubeDL(opts) as ydl:
+            with _ytdlp().YoutubeDL(opts) as ydl:
                 info = ydl.extract_info(url, download=False)
             if info.get("_type") == "playlist":
                 info["entries"] = [e for e in (info.get("entries") or []) if e]
@@ -1726,7 +2239,7 @@ class App(ctk.CTk):
             url = entry.get().strip()
             if not url:
                 return
-            hits = [ie for ie in yt_dlp.extractor.gen_extractor_classes()
+            hits = [ie for ie in _ytdlp().extractor.gen_extractor_classes()
                     if ie.ie_key() != "Generic" and ie.suitable(url)]
             if hits and hits[0].ie_key() == "KnownDRM":
                 color, text = RED, "This site uses copy protection (DRM), so it can't be downloaded."
@@ -1759,7 +2272,7 @@ class App(ctk.CTk):
         self.queue_list = ctk.CTkScrollableFrame(page, fg_color="transparent")
         self.queue_list.grid(row=1, column=0, sticky="nsew")
         self.queue_empty = self.empty_state(self.queue_list, "queue", "Your queue is empty",
-                                            "Downloads you start will appear here.")
+                                            "Downloads and exports you start will appear here.")
         self._refresh_queue_empty()
 
     def _refresh_queue_empty(self):
@@ -1780,7 +2293,7 @@ class App(ctk.CTk):
         card = self.card(self.queue_list, corner_radius=14)
         card.pack(fill="x", pady=(0, 10), padx=(0, 8))
         card.grid_columnconfigure(1, weight=1)
-        icon_name = "music" if job.choices.get("kind") == "Audio" else "video"
+        icon_name = {"Audio": "music", "Edit": "scissors"}.get(job.choices.get("kind"), "video")
         thumb = ctk.CTkLabel(card, text="", image=self.placeholder(128, 72, icon_name))
         thumb.grid(row=0, column=0, rowspan=4, padx=(14, 16), pady=14, sticky="nw")
         top = ctk.CTkFrame(card, fg_color="transparent")
@@ -1828,6 +2341,8 @@ class App(ctk.CTk):
             return
         w["title"].configure(text=shorten(job.title, 78))
         text, bg, fg = STATUS_STYLE[job.status]
+        if isinstance(job, ExportJob) and job.status == "processing":
+            text = "EXPORTING"
         w["pill"].configure(text=text, fg_color=bg, text_color=fg)
         if job.status in ("queued", "error", "cancelled"):
             w["bar"].grid_remove()
@@ -1863,6 +2378,8 @@ class App(ctk.CTk):
                 btn("Cancel", lambda: self.cancel_job(job), "close", "danger")
             elif job.status == "done":
                 btn("Open", lambda: open_path(job.filepath) if job.filepath else None, "play", "soft")
+                if job.filepath and editor_engine.available():
+                    btn("Edit", lambda: self.ed_load(job.filepath), "scissors")
                 btn("Show in folder", lambda: reveal(job.filepath or os.path.join(job.choices["folder"], "x")),
                     "folder")
                 btn("Remove", lambda: self.remove_job(job), "close")
@@ -1933,6 +2450,11 @@ class App(ctk.CTk):
 
     # ----------------------------------------------------------- job worker
     def _start_job(self, job):
+        if isinstance(job, ExportJob):
+            job.status, job.phase, job.progress, job.detail = "processing", "Exporting", 0.0, "Starting the export…"
+            job.dirty = True
+            threading.Thread(target=self._run_export, args=(job,), daemon=True).start()
+            return
         job.status, job.phase, job.detail = "downloading", "Starting", "Connecting…"
         job.dirty = True
         settings = dict(self.settings)
@@ -1980,7 +2502,7 @@ class App(ctk.CTk):
         try:
             os.makedirs(job.choices["folder"], exist_ok=True)
             opts = build_opts(job, settings, phook, pphook)
-            with yt_dlp.YoutubeDL(opts) as ydl:
+            with _ytdlp().YoutubeDL(opts) as ydl:
                 info = ydl.extract_info(job.url, download=True)
             if not info:
                 raise RuntimeError("Nothing was downloaded.")
@@ -2005,6 +2527,8 @@ class App(ctk.CTk):
         self.events.put(("job_done", job))
 
     def _on_job_done(self, job):
+        if isinstance(job, ExportJob):
+            self.ed_reserved.discard(job.out)
         if job.status == "done":
             size = os.path.getsize(job.filepath) if job.filepath and os.path.exists(job.filepath) else 0
             self.history.insert(0, {"title": job.title, "url": job.url, "path": job.filepath,
@@ -2018,7 +2542,8 @@ class App(ctk.CTk):
             self.history_dirty = True
             if self.current_page == "history":
                 self.render_history()
-            self.show_toast(f"Downloaded  ·  {shorten(job.title, 50)}")
+            verb = "Exported" if isinstance(job, ExportJob) else "Downloaded"
+            self.show_toast(f"{verb}  ·  {shorten(job.title, 50)}")
         elif job.status == "error":
             self.show_toast(f"Failed  ·  {shorten(job.title, 50)}")
         if job.status in ("done", "error") and not any(j.active or j.status == "queued" for j in self.jobs):
@@ -2026,6 +2551,2646 @@ class App(ctk.CTk):
                 self.bell()
             if self.openwhendone_var.get() and job.status == "done":
                 reveal(job.filepath)
+
+    # ------------------------------------------------------------ editor page
+    def _build_editor_page(self, page):
+        page.grid_columnconfigure(0, weight=1)
+        page.grid_rowconfigure(1, weight=1)
+        self.ed_sub, actions = self._header(page, "Editor", "Open a video to trim, crop and adjust it.")
+        self.ed_frame_btn = self.ghost(actions, "Save frame", self.ed_save_frame, "image", height=36,
+                                       tip="Save the picture at the playhead as a PNG, next to the original")
+        self.ed_save_btn = self.ghost(actions, "Save project", self.ed_save_project, "save", height=36,
+                                      tip="Save this edit to a project file to carry on later  (Ctrl+S)")
+        self.ed_open_btn = self.ghost(actions, "Open video", self.ed_open_dialog, "folder", height=36,
+                                      tip="Open a video, a song or a saved project  (Ctrl+O)")
+        self.ed_open_btn.pack(side="right")
+        self.ed_project_path = None
+        self.ed_saved_json = None
+        self.ed_pending_project = None
+        self.ed_redo = []
+        self.ed_zoom = 1.0
+        self.ed_scroll = 0.0
+        self.ed_snap = None
+
+        self.ed_info = None
+        self.ed = None
+        self.ed_undo = []
+        self.ed_last_push = (None, 0.0)
+        self.ed_t = 0.0
+        self.ed_frame = None
+        self.ed_frame_busy = False
+        self.ed_frame_want = None
+        self.ed_tiles = {}
+        self.ed_tile_n = 0
+        self.ed_token = 0
+        self.ed_drag = None
+        self.ed_sel = None
+        self.ed_playing = False
+        self.ed_play_job = None
+        self.ed_xtiles = {}
+        self.ed_resume = False
+        self.ed_strip_photos = []
+        self.ed_procs = []
+        self.ed_waves = {}
+        self.ed_in_gap = False
+        self.ed_reserved = set()
+        self.ed_photo = None
+        self.ed_strip_photo = None
+        self.ed_syncing = False
+
+        # empty state (no file yet, or no ffmpeg)
+        self.ed_empty = ctk.CTkFrame(page, fg_color="transparent")
+        self.ed_empty.grid(row=1, column=0, sticky="nsew")
+        inner = ctk.CTkFrame(self.ed_empty, fg_color="transparent")
+        inner.place(relx=0.5, rely=0.42, anchor="center")
+        if editor_engine.available():
+            self.empty_state(inner, "scissors", "Open a video to start editing",
+                             "Pick a file, or click Edit on anything in History or the Queue.").pack()
+            self.primary(inner, "Open video", self.ed_open_dialog, "folder", height=42, width=150).pack(pady=(18, 0))
+            ctk.CTkLabel(inner, text="Your original file is never changed. Edits are saved as a new file.",
+                         font=self.F["small"], text_color=FAINT).pack(pady=(14, 0))
+        else:
+            self.ed_open_btn.configure(state="disabled")
+            self.empty_state(inner, "scissors", "The editor needs ffmpeg",
+                             "Run Install.bat again to add it, then restart the app.").pack()
+
+        # workspace
+        self.ed_body = ctk.CTkFrame(page, fg_color="transparent")
+        self.ed_body.grid_columnconfigure(0, weight=1)
+        self.ed_body.grid_rowconfigure(0, weight=1)
+        left = ctk.CTkFrame(self.ed_body, fg_color="transparent")
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 16))
+        left.grid_columnconfigure(0, weight=1)
+        left.grid_rowconfigure(0, weight=1)
+
+        pv = self.card(left)
+        pv.grid(row=0, column=0, sticky="nsew")
+        pv.grid_columnconfigure(0, weight=1)
+        pv.grid_rowconfigure(0, weight=1)
+        self.ed_canvas = tk.Canvas(pv, bg=PREVIEW_BG, highlightthickness=0, bd=0, cursor="arrow")
+        self.ed_canvas.grid(row=0, column=0, sticky="nsew", padx=12, pady=12)
+        self.ed_canvas.bind("<Configure>", lambda e: self._ed_draw_preview())
+        self.ed_canvas.bind("<ButtonPress-1>", self._ed_crop_press)
+        self.ed_canvas.bind("<B1-Motion>", self._ed_crop_move)
+        self.ed_canvas.bind("<ButtonRelease-1>", self._ed_preview_release)
+        self.ed_canvas.bind("<MouseWheel>", self._ed_preview_wheel)
+
+        tl = self.card(left)
+        tl.grid(row=1, column=0, sticky="we", pady=(12, 0))
+        tl.grid_columnconfigure(0, weight=1)
+        bar = ctk.CTkFrame(tl, fg_color="transparent")
+        bar.grid(row=0, column=0, sticky="we", padx=14, pady=(12, 8))
+        bar.grid_columnconfigure(4, weight=1)
+        self.ghost(bar, "", lambda: self._ed_step(-1), "chev_left", height=34, width=34,
+                   tip="Previous frame  (Left arrow)").grid(row=0, column=0)
+        self.ed_play_btn = self.soft(bar, "Play", self.ed_play, "play", height=34, width=92)
+        self.ed_play_btn.grid(row=0, column=1, padx=6)
+        Tooltip(self.ed_play_btn, "Play or pause  (Space). Click or drag the timeline to jump anywhere.",
+                self.fonts["text"])
+        self.ghost(bar, "", lambda: self._ed_step(1), "chev_right", height=34, width=34,
+                   tip="Next frame  (Right arrow)").grid(row=0, column=2)
+        self.ed_time = ctk.CTkLabel(bar, text="0:00.0 / 0:00.0", font=self.F["body_semi"], text_color=TEXT2)
+        self.ed_time.grid(row=0, column=3, padx=(14, 0))
+        self.ghost(bar, "Split", self.ed_split, "split", height=34,
+                   tip="Cut the clip at the playhead into two clips  (S)"
+                   ).grid(row=0, column=5, padx=(0, 6))
+        self.ed_remove_btn = self.ghost(bar, "Delete", self.ed_delete_clip, "trash", height=34,
+                                        tip="Delete the selected clip  (Delete or Backspace). "
+                                            "Drag a clip to move it; hold Alt to stop it snapping.")
+        self.ed_remove_btn.grid(row=0, column=6, padx=(0, 6))
+        self.ghost(bar, "", self.ed_close_gaps, "magnet", height=34,
+                   tip="Close gaps: slide the clips together so there are no gaps").grid(row=0, column=7, padx=(0, 6))
+        self.ghost(bar, "", self.ed_undo_last, "undo", height=34, width=34, tip="Undo  (Ctrl+Z)").grid(
+            row=0, column=8)
+        self.ghost(bar, "", self.ed_redo_last, "redo", height=34, width=34, tip="Redo  (Ctrl+Y)").grid(
+            row=0, column=9, padx=(6, 0))
+
+        self.ed_tl = tk.Canvas(tl, height=150, highlightthickness=0, bd=0, cursor="hand2")
+        self.ed_tl.grid(row=1, column=0, sticky="we", padx=(6, 14))
+        self.ed_tl.bind("<Configure>", lambda e: self._ed_timeline_resized())
+        self.ed_tl.bind("<ButtonPress-1>", self._ed_tl_press)
+        self.ed_tl.bind("<B1-Motion>", self._ed_tl_move)
+        self.ed_tl.bind("<ButtonRelease-1>", self._ed_tl_release)
+        self.ed_tl.bind("<Button-3>", self._ed_tl_menu)
+        self.ed_tl.bind("<Control-MouseWheel>", self._ed_wheel_zoom)
+        self.ed_tl.bind("<MouseWheel>", self._ed_wheel_scroll)
+        self.ed_tl.bind("<Shift-MouseWheel>", self._ed_wheel_scroll)
+        info = ctk.CTkFrame(tl, fg_color="transparent")
+        info.grid(row=2, column=0, sticky="we", padx=16, pady=(8, 12))
+        info.grid_columnconfigure(1, weight=1)
+        self.ed_keep = ctk.CTkLabel(info, text="", font=self.F["small"], text_color=MUTED, height=18)
+        self.ed_keep.grid(row=0, column=0, sticky="w")
+        self.ed_cuts = ctk.CTkLabel(info, text="", font=self.F["small"], text_color=ACCENT_TEXT, height=18)
+        self.ed_cuts.grid(row=0, column=1, sticky="w", padx=(16, 0))
+        self.ed_len = ctk.CTkLabel(info, text="", font=self.F["small"], text_color=MUTED, height=18)
+        self.ed_len.grid(row=0, column=2, sticky="e")
+        zoom = ctk.CTkFrame(info, fg_color="transparent")
+        zoom.grid(row=0, column=3, sticky="e", padx=(14, 0))
+        self.ghost(zoom, "", lambda: self.ed_zoom_by(1 / 1.6), "zoom_out", height=26, width=30, border=False,
+                   tip="Zoom out  (minus key)").pack(side="left")
+        self.ed_zoom_lbl = ctk.CTkButton(zoom, text="Fit", width=46, height=26, fg_color="transparent",
+                                         hover_color=HOVER, text_color=TEXT2, font=self.F["small"],
+                                         command=lambda: self.ed_zoom_by(0))
+        self.ed_zoom_lbl.pack(side="left")
+        Tooltip(self.ed_zoom_lbl, "Show the whole timeline. Ctrl + mouse wheel zooms where you point; "
+                                  "the wheel scrolls when zoomed in.", self.fonts["text"])
+        self.ghost(zoom, "", lambda: self.ed_zoom_by(1.6), "zoom_in", height=26, width=30, border=False,
+                   tip="Zoom in  (plus key)").pack(side="left")
+
+        # tools
+        right = ctk.CTkFrame(self.ed_body, fg_color="transparent", width=330)
+        right.grid(row=0, column=1, sticky="nsew")
+        right.grid_rowconfigure(0, weight=1)
+        right.grid_columnconfigure(0, weight=1)
+        tools = ctk.CTkScrollableFrame(right, fg_color="transparent", width=300)
+        tools.grid(row=0, column=0, sticky="nsew")
+        self.ed_tools = tools
+
+        def section(title, master=tools):
+            c = self.card(master)
+            if master is tools:
+                c.pack(fill="x", pady=(0, 12), padx=(0, 6))
+            c.grid_columnconfigure(0, weight=1)
+            self.caption(c, title).grid(row=0, column=0, columnspan=3, sticky="w", padx=16, pady=(14, 8))
+            return c
+
+        def slider_row(master, row, label, frm, to, steps, key, fmt):
+            ctk.CTkLabel(master, text=label, font=self.F["body"], height=20).grid(row=row, column=0, sticky="w",
+                                                                                  padx=16)
+            val = ctk.CTkLabel(master, text="", font=self.F["body_semi"], text_color=TEXT2, height=20)
+            val.grid(row=row, column=1, sticky="e", padx=16)
+            s = ctk.CTkSlider(master, from_=frm, to=to, number_of_steps=steps, height=18,
+                              command=lambda v, k=key, l=val, f=fmt: self._ed_slider(k, v, l, f))
+            s.grid(row=row + 1, column=0, columnspan=2, sticky="we", padx=10, pady=(2, 8))
+            self.ed_sliders[key] = (s, val, fmt)
+
+        self.ed_sliders = {}
+        c = section("Selected clip")
+        c.grid_columnconfigure(1, weight=1)
+        self.ed_clip_card = c
+        self.ed_clip_name = ctk.CTkLabel(c, text="", font=self.F["body"], text_color=TEXT2, anchor="w", height=20)
+        self.ed_clip_name.grid(row=1, column=0, columnspan=2, sticky="w", padx=16, pady=(0, 8))
+        slider_row(c, 2, "Volume", 0, 200, 40, "clip_vol", lambda v: f"{v:.0f}%")
+        slider_row(c, 4, "Fade in", 0, 5, 50, "clip_fin", lambda v: f"{v:.1f} s" if v >= 0.05 else "Off")
+        slider_row(c, 6, "Fade out", 0, 5, 50, "clip_fout", lambda v: f"{v:.1f} s" if v >= 0.05 else "Off")
+        ctk.CTkFrame(c, height=6, fg_color="transparent").grid(row=8, column=0)
+        c.pack_forget()
+
+        c = section("Text")
+        self.ed_text_card = c
+        c.grid_columnconfigure(1, weight=1)
+        tr = ctk.CTkFrame(c, fg_color="transparent")
+        tr.grid(row=1, column=0, columnspan=2, sticky="we", padx=12, pady=(0, 8))
+        self.ed_text_add = self.soft(tr, "Add text", self.ed_add_text, "plus", height=32)
+        self.ed_text_add.pack(side="left")
+        Tooltip(self.ed_text_add, "Add a title or any text at the playhead (T)", self.fonts["text"])
+        self.ed_text_status = ctk.CTkLabel(tr, text="", font=self.F["small"], text_color=MUTED, anchor="w",
+                                           justify="left", wraplength=150)
+        self.ed_text_status.pack(side="left", padx=(10, 0))
+        self.ed_text_box = ctk.CTkTextbox(c, height=64, font=self.F["body"], fg_color=INPUT, border_width=1,
+                                          border_color=INPUT_BORDER, corner_radius=8, wrap="word")
+        self.ed_text_box.grid(row=2, column=0, columnspan=2, sticky="we", padx=12)
+        self.ed_text_box.bind("<KeyRelease>", lambda e: self._ed_text_typed())
+        self.ed_text_size = ctk.CTkSegmentedButton(c, values=list(editor_engine.TEXT_SIZES), height=30,
+                                                   font=self.F["small"], command=lambda v: self._ed_text_set("size", v))
+        self.ed_text_size.grid(row=3, column=0, columnspan=2, sticky="we", padx=12, pady=(8, 0))
+        self.ed_text_style = ctk.CTkSegmentedButton(c, values=list(editor_engine.TEXT_STYLES), height=30,
+                                                    font=self.F["small"],
+                                                    command=lambda v: self._ed_text_set("style", v))
+        self.ed_text_style.grid(row=4, column=0, columnspan=2, sticky="we", padx=12, pady=(8, 0))
+        sw = ctk.CTkFrame(c, fg_color="transparent")
+        sw.grid(row=5, column=0, columnspan=2, sticky="we", padx=12, pady=(10, 0))
+        self.ed_text_swatches = {}
+        for col in editor_engine.TEXT_COLORS:
+            b = ctk.CTkButton(sw, text="", width=26, height=26, corner_radius=13, fg_color=col, hover_color=col,
+                              border_width=2, border_color=BORDER_STRONG,
+                              command=lambda v=col: self._ed_text_set("color", v))
+            b.pack(side="left", padx=(0, 7))
+            self.ed_text_swatches[col] = b
+        self.ed_text_pos = ctk.CTkSegmentedButton(c, values=["Top", "Middle", "Bottom"], height=30,
+                                                  font=self.F["small"], command=self._ed_text_place)
+        self.ed_text_pos.grid(row=6, column=0, columnspan=2, sticky="we", padx=12, pady=(10, 0))
+        self.ed_text_fade = tk.BooleanVar(value=True)
+        self.ed_text_fade_cb = ctk.CTkCheckBox(c, text="Fade in and out", variable=self.ed_text_fade,
+                                               font=self.F["body"], checkbox_width=18, checkbox_height=18,
+                                               command=lambda: self._ed_text_set("fade", self.ed_text_fade.get()))
+        self.ed_text_fade_cb.grid(row=7, column=0, columnspan=2, sticky="w", padx=14, pady=(10, 0))
+        self.ed_text_hint = ctk.CTkLabel(c, text="", font=self.F["small"], text_color=MUTED, height=18, anchor="w",
+                                         justify="left", wraplength=250)
+        self.ed_text_hint.grid(row=8, column=0, columnspan=2, sticky="w", padx=16, pady=(6, 14))
+
+        c = section("Crop and rotate")
+        self.ed_aspect = ctk.CTkSegmentedButton(c, values=list(editor_engine.ASPECTS), height=32,
+                                                font=self.F["small"], command=self._ed_set_aspect)
+        self.ed_aspect.grid(row=1, column=0, columnspan=2, sticky="we", padx=12)
+        rr = ctk.CTkFrame(c, fg_color="transparent")
+        rr.grid(row=2, column=0, columnspan=2, sticky="we", padx=12, pady=(10, 4))
+        self.ed_rot_btn = self.ghost(rr, "Rotate", self.ed_rotate, "rotate", height=32)
+        self.ed_rot_btn.pack(side="left")
+        self.ed_flip_btn = self.ghost(rr, "Flip", self.ed_flip, "flip", height=32, tip="Mirror left to right")
+        self.ed_flip_btn.pack(side="left", padx=8)
+        self.ed_crop_hint = ctk.CTkLabel(c, text="", font=self.F["small"], text_color=MUTED, height=18,
+                                         anchor="w", justify="left", wraplength=250)
+        self.ed_crop_hint.grid(row=3, column=0, columnspan=2, sticky="w", padx=16, pady=(0, 14))
+
+        c = section("Speed and sound")
+        c.grid_columnconfigure(1, weight=1)
+        slider_row(c, 1, "Speed", 0.25, 2.0, 7, "speed", lambda v: f"{v:g}×")
+        slider_row(c, 3, "Video sound", 0, 200, 20, "volume", lambda v: f"{v:.0f}%")
+        slider_row(c, 5, "Added audio", 0, 200, 20, "music_volume", lambda v: f"{v:.0f}%")
+        cb = ctk.CTkFrame(c, fg_color="transparent")
+        cb.grid(row=7, column=0, columnspan=2, sticky="w", padx=14, pady=(0, 10))
+        self.ed_sep_btn = self.ghost(c, "Separate audio", lambda: self.ed_separate_audio(), "music", height=32,
+                                     tip="Move the video's sound onto its own audio track, so you can\n"
+                                         "move, trim or delete it apart from the picture")
+        self.ed_sep_btn.grid(row=8, column=0, columnspan=2, sticky="w", padx=12, pady=(0, 8))
+        duck = tk.BooleanVar()
+        self.ed_duck_cb = ctk.CTkCheckBox(c, text="Lower music when people talk", variable=duck, font=self.F["body"],
+                                          checkbox_width=18, checkbox_height=18,
+                                          command=lambda: self._ed_check("duck", duck))
+        self.ed_duck_cb.grid(row=9, column=0, columnspan=2, sticky="w", padx=14, pady=(0, 14))
+        Tooltip(self.ed_duck_cb, "Added music gets quieter while the video's own sound plays,\n"
+                                 "so voices stay clear", self.fonts["text"])
+        self.ed_checks = {}
+        for key, text in (("mute", "Mute video"), ("fade_in", "Fade in"), ("fade_out", "Fade out")):
+            var = tk.BooleanVar()
+            ctk.CTkCheckBox(cb, text=text, variable=var, font=self.F["body"], checkbox_width=18,
+                            checkbox_height=18, width=20,
+                            command=lambda k=key, v=var: self._ed_check(k, v)).pack(side="left", padx=(0, 14))
+            self.ed_checks[key] = var
+        self.ed_checks["duck"] = duck
+
+        c = section("Subtitles")
+        c.grid_columnconfigure(1, weight=1)
+        self.ed_sub_status = ctk.CTkLabel(c, text="", font=self.F["body"], text_color=TEXT2, anchor="w",
+                                          justify="left", wraplength=250, height=20)
+        self.ed_sub_status.grid(row=1, column=0, columnspan=2, sticky="w", padx=16, pady=(0, 8))
+        br = ctk.CTkFrame(c, fg_color="transparent")
+        br.grid(row=2, column=0, columnspan=2, sticky="we", padx=12, pady=(0, 10))
+        br.grid_columnconfigure(2, weight=1)
+        self.ed_sub_add = self.ghost(br, "Add file", self.ed_add_subs, "plus", height=32,
+                                     tip="Attach a subtitle file: .srt, .vtt or .ass")
+        self.ed_sub_add.grid(row=0, column=0)
+        self.ed_sub_video = self.ghost(br, "From video", self.ed_use_video_subs, "video", height=32,
+                                       tip="Use the subtitles stored inside this video")
+        self.ed_sub_video.grid(row=0, column=1, padx=(8, 0))
+        self.ed_sub_remove = self.ghost(br, "", self.ed_remove_subs, "trash", height=32, color=MUTED,
+                                        tip="Remove the subtitles")
+        self.ed_sub_remove.grid(row=0, column=3)
+        self.ed_sub_mode = ctk.CTkSegmentedButton(c, values=list(editor_engine.SUB_MODES), height=32,
+                                                  font=self.F["small"],
+                                                  command=lambda v: self._ed_sub_set("mode", v))
+        self.ed_sub_mode.grid(row=3, column=0, columnspan=2, sticky="we", padx=12)
+        self.ed_sub_size = ctk.CTkSegmentedButton(c, values=list(editor_engine.SUB_SIZES), height=30,
+                                                  font=self.F["small"],
+                                                  command=lambda v: self._ed_sub_set("size", v))
+        self.ed_sub_size.grid(row=4, column=0, columnspan=2, sticky="we", padx=12, pady=(8, 10))
+        slider_row(c, 5, "Timing", -5, 5, 100, "sub_offset",
+                   lambda v: f"{v:+.1f} s" if abs(v) >= 0.05 else "0 s")
+        self.ed_sub_hint = ctk.CTkLabel(c, text="", font=self.F["small"], text_color=MUTED, height=18, anchor="w",
+                                        justify="left", wraplength=250)
+        self.ed_sub_hint.grid(row=7, column=0, columnspan=2, sticky="w", padx=16, pady=(0, 14))
+
+        c = section("Look")
+        c.grid_columnconfigure(1, weight=1)
+        slider_row(c, 1, "Brightness", -100, 100, 40, "brightness", lambda v: f"{v:+.0f}" if v else "0")
+        slider_row(c, 3, "Contrast", -100, 100, 40, "contrast", lambda v: f"{v:+.0f}" if v else "0")
+        slider_row(c, 5, "Colour", -100, 100, 40, "saturation", lambda v: f"{v:+.0f}" if v else "0")
+        self.ghost(c, "Reset look", self.ed_reset_look, "retry", height=30, border=False, color=MUTED).grid(
+            row=7, column=0, sticky="w", padx=8, pady=(0, 10))
+        self.ed_look_card = c
+
+        c = section("Export", right)
+        c.grid(row=1, column=0, sticky="we", pady=(12, 0), padx=(13, 24))
+        c.grid_columnconfigure(1, weight=1)
+        self.ed_format = ctk.CTkSegmentedButton(c, values=editor_engine.EXPORT_FORMATS, height=34,
+                                                font=self.F["body_semi"], command=self._ed_set_format)
+        self.ed_format.grid(row=1, column=0, columnspan=2, sticky="we", padx=12)
+        ctk.CTkLabel(c, text="Quality", text_color=MUTED, font=self.F["small"], height=18).grid(
+            row=2, column=0, sticky="w", padx=16, pady=(10, 4))
+        self.ed_preset_btn = ctk.CTkButton(c, text="Presets", width=60, height=22, fg_color="transparent",
+                                           hover_color=ACCENT_SOFT, text_color=ACCENT_TEXT, font=self.F["small"],
+                                           command=self.ed_presets_menu)
+        self.ed_preset_btn.grid(row=2, column=1, sticky="e", padx=10, pady=(10, 4))
+        Tooltip(self.ed_preset_btn, "One click setups for Shorts, Reels, square posts and small files",
+                self.fonts["text"])
+        self.ed_quality_var = tk.StringVar()
+        self.ed_quality = ctk.CTkOptionMenu(c, variable=self.ed_quality_var, values=["Same as original"],
+                                            height=36, font=self.F["body"], dropdown_font=self.F["body"],
+                                            dynamic_resizing=False, command=self._ed_set_quality)
+        self.ed_quality.grid(row=3, column=0, columnspan=2, sticky="we", padx=12)
+        self.ed_estimate = ctk.CTkLabel(c, text="", font=self.F["small"], text_color=MUTED, height=18, anchor="w",
+                                        justify="left", wraplength=250)
+        self.ed_estimate.grid(row=4, column=0, columnspan=2, sticky="w", padx=16, pady=(10, 0))
+        self.ed_hint = ctk.CTkLabel(c, text="", font=self.F["small"], text_color=GREEN, height=18, anchor="w",
+                                    justify="left", wraplength=250)
+        self.ed_hint.grid(row=5, column=0, columnspan=2, sticky="w", padx=16)
+        self.primary(c, "Export", self.ed_export, "download", height=44, font=self.F["big_button"]).grid(
+            row=6, column=0, columnspan=2, sticky="we", padx=12, pady=(12, 14))
+
+        for seq, fn in (("<Left>", lambda: self._ed_step(-1)), ("<Right>", lambda: self._ed_step(1)),
+                        ("<space>", self.ed_play), ("<Control-z>", self.ed_undo_last),
+                        ("<Control-y>", self.ed_redo_last), ("<Control-s>", self.ed_save_project),
+                        ("<plus>", lambda: self.ed_zoom_by(1.6)), ("<equal>", lambda: self.ed_zoom_by(1.6)),
+                        ("<minus>", lambda: self.ed_zoom_by(1 / 1.6)),
+                        ("<Delete>", self.ed_delete_clip), ("<BackSpace>", self.ed_delete_clip),
+                        ("<s>", self.ed_split), ("<t>", self.ed_add_text)):
+            self.bind(seq, lambda e, f=fn: self._ed_key(f), add="+")
+        self.bind("<Control-o>", lambda e: self.current_page == "editor" and self.ed_open_dialog(), add="+")
+        # with Shift: redo / save as (without Shift these keys arrive in capitals when Caps Lock is on)
+        self.bind("<Control-Z>", lambda e: self._ed_key(self.ed_redo_last if e.state & 1 else self.ed_undo_last),
+                  add="+")
+        self.bind("<Control-S>", lambda e: self._ed_key(lambda: self.ed_save_project(bool(e.state & 1))), add="+")
+
+    # ---- loading
+    def ed_open_dialog(self):
+        path = filedialog.askopenfilename(
+            title="Open a video, song or project to edit",
+            filetypes=[("Videos, songs and projects", "*.mp4 *.mkv *.webm *.mov *.m4v *.avi *.mp3 *.m4a *.opus "
+                                                      "*.flac *.wav *.ogg *" + editor_engine.PROJECT_EXT),
+                       ("Editor projects", "*" + editor_engine.PROJECT_EXT), ("All files", "*.*")])
+        if not path:
+            return
+        path = os.path.normpath(path)
+        if file_kind(path) == "project":
+            self.ed_open_project(path)
+        else:
+            self.ed_load(path)
+
+    def _ed_snapshot_json(self):
+        import json
+        return json.dumps(self.ed, sort_keys=True) if self.ed else None
+
+    def _ed_is_dirty(self):
+        return bool(self.ed) and self._ed_snapshot_json() != self.ed_saved_json
+
+    def _ed_may_discard(self, doing="open another file"):
+        """Ask to save changes first. False when the person cancels."""
+        if not self._ed_is_dirty():
+            return True
+        name = os.path.basename(self.ed_project_path or self.ed_info["path"])
+        ans = messagebox.askyesnocancel(
+            "Save your edit?", f"Your edit of {name} has changes that aren't saved.\n\n"
+                               f"Save them as a project before you {doing}?", parent=self)
+        if ans is None:
+            return False
+        return self.ed_save_project() if ans else True
+
+    def ed_load(self, path, project=None):
+        self._ensure_page("editor")
+        if not editor_engine.available():
+            self.show_page("editor")
+            return
+        if not path or not os.path.exists(path):
+            self.show_toast("That file isn't there any more")
+            return
+        if not self._ed_may_discard():
+            return
+        self._ed_stop_player()
+        self.ed_token += 1
+        tok = self.ed_token
+        self.ed_pending_project = dict(project, tok=tok) if project else None
+        self.show_page("editor")
+        self.ed_sub.configure(text=f"Opening {os.path.basename(path)}…")
+
+        def work():
+            try:
+                info = editor_engine.probe(path)
+            except Exception as e:  # noqa: BLE001
+                self.events.put(("ed_error", tok, clean_err(e)))
+                return
+            self.events.put(("ed_loaded", tok, info))
+            info["keyframes"] = editor_engine.keyframes(info)
+            if not info["has_video"]:
+                self.ed_waves[path] = editor_engine.waveform(path)
+            self.events.put(("ed_refresh", tok))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def ed_open_project(self, path):
+        try:
+            media, edit = editor_engine.read_project(path)
+        except ValueError as ex:
+            self.show_toast(str(ex), 5000)
+            return
+        if not os.path.exists(media):  # moved together with the project?
+            near = os.path.join(os.path.dirname(path), os.path.basename(media))
+            if not os.path.exists(near):
+                self.show_toast(f"Can't find {shorten(os.path.basename(media), 40)}, the video this project "
+                                "edits. Put it back where it was, or next to the project file.", 6000)
+                return
+            media = near
+        self.ed_load(media, project={"path": path, "edit": edit})
+
+    def _ed_apply_project(self, proj):
+        E, info = editor_engine, self.ed_info
+        edit = proj["edit"]
+        if not info["has_video"] and edit["format"] != "MP3":
+            edit["format"], edit["quality"] = "MP3", E.QUALITY["MP3"][0]
+        files = E.project_files(edit, info)
+        missing = {p for p in files if not os.path.exists(p)}
+        gone = E.drop_missing(edit, missing) if missing else 0
+        self.ed = edit
+        self.ed_project_path = proj["path"]
+        tok = self.ed_token
+        for p, kind in files.items():
+            if p in missing:
+                continue
+            if kind == "video":
+                dur = max((c.get("src_dur") or c["b"] for k in E.video_keys(edit) for c in E.track(edit, k)
+                           if c.get("path") == p), default=1.0)
+                self.ed_xtiles[p] = {"tiles": {}, "n": 16, "dur": dur}
+                self._ed_make_tiles(p, dur, 16)
+        for p in {c.get("path") or info["path"] for _, c in E.all_sound_clips(edit)} - missing:
+            if not self.ed_waves.get(p):
+                def work(q=p):
+                    self.ed_waves[q] = E.waveform(q)
+                    self.events.put(("ed_refresh", tok))
+
+                threading.Thread(target=work, daemon=True).start()
+        msg = f"Opened the project {shorten(os.path.basename(proj['path']), 40)}"
+        if gone:
+            msg += (f". {gone} clip(s) were left out because their file is missing: "
+                    + ", ".join(shorten(os.path.basename(p), 30) for p in sorted(missing)))
+        self.show_toast(msg, 6000 if gone else 3500)
+
+    def _ed_loaded(self, info):
+        self.ed_info = info
+        self.ed = editor_engine.new_edit(info)
+        self.ed_project_path = None
+        self.ed_redo = []
+        self.ed_zoom, self.ed_scroll = 1.0, 0.0
+        self.ed_undo = []
+        self.ed_t = 0.0
+        self.ed_sel = None
+        self.ed_in_gap = False
+        self.ed_frame = None
+        self.ed_tiles = {}
+        self.ed_tile_n = 0
+        self.ed_xtiles = {}
+        self.ed_empty.grid_remove()
+        self.ed_body.grid(row=1, column=0, sticky="nsew")
+        self.ed_cues = []
+        proj = self.ed_pending_project if (self.ed_pending_project or {}).get("tok") == self.ed_token else None
+        self.ed_pending_project = None
+        if proj:
+            self._ed_apply_project(proj)
+        self._ed_sync_controls()
+        self._ed_request_frame(0.0)
+        self.after(50, self._ed_timeline_resized)
+        if info["has_video"] and info.get("subs") and not proj:
+            self._ed_load_video_subs(info["subs"][0], auto=True)
+        self.ed_saved_json = self._ed_snapshot_json()
+        self._ed_title()
+
+    def _ed_title(self):
+        bits = []
+        if self.ed_project_path:
+            bits.append("Project: " + os.path.basename(self.ed_project_path))
+        info = self.ed_info
+        bits += [os.path.basename(info["path"]), fmt_clock(info["duration"], False)]
+        if info["has_video"]:
+            bits += [f"{info['width']}×{info['height']}", f"{info['fps']:.0f} fps"]
+        else:
+            bits.append("sound only")
+        bits.append(fmt_bytes(info["size"]))
+        self.ed_sub.configure(text="   ·   ".join(bits))
+        for b in (self.ed_save_btn, self.ed_frame_btn):
+            b.pack(side="right", padx=(0, 8))
+        self.ed_frame_btn.configure(state="normal" if info["has_video"] else "disabled")
+
+    def ed_save_project(self, ask=False):
+        """Save the edit as a project. Returns True once saved."""
+        if not self.ed:
+            return False
+        path = self.ed_project_path
+        if ask or not path:
+            stem = os.path.splitext(os.path.basename(self.ed_info["path"]))[0]
+            path = filedialog.asksaveasfilename(
+                title="Save the edit as a project", initialdir=os.path.dirname(path or self.ed_info["path"]),
+                initialfile=stem + editor_engine.PROJECT_EXT, defaultextension=editor_engine.PROJECT_EXT,
+                filetypes=[("Editor projects", "*" + editor_engine.PROJECT_EXT)])
+            if not path:
+                return False
+            path = os.path.normpath(path)
+        try:
+            editor_engine.save_project(path, self.ed_info, self.ed)
+        except OSError as ex:
+            self.show_toast(f"Couldn't save the project: {clean_err(ex)}", 5000)
+            return False
+        self.ed_project_path = path
+        self.ed_saved_json = self._ed_snapshot_json()
+        self._ed_title()
+        self.show_toast(f"Project saved  ·  {shorten(os.path.basename(path), 50)}. Open it any time to carry on.")
+        return True
+
+    def ed_save_frame(self):
+        if not self.ed or not self.ed_info["has_video"]:
+            return
+        info, T, tok = self.ed_info, self.ed_t, self.ed_token
+        stem = os.path.splitext(info["path"])[0]
+        m, sec = divmod(T, 60)
+        base = f"{stem} frame {int(m)}m{sec:04.1f}s"
+        out, n = base + ".png", 2
+        while os.path.exists(out):
+            out, n = f"{base} ({n}).png", n + 1
+        edit = __import__("copy").deepcopy(self.ed)
+        self.show_toast("Saving the frame…", 1500)
+
+        def work():
+            err = editor_engine.snapshot(info, edit, T, out)
+            self.events.put(("ed_snap", tok, out, err))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    # ---- frames
+    def _ed_request_frame(self, t, path=None):
+        """Fetch the picture at time t of a video file (the opened one unless another is given)."""
+        if not self.ed_info or not self.ed_info["has_video"]:
+            self._ed_draw_preview()
+            return
+        path = path or self.ed_info["path"]
+        self.ed_frame_want = (t, path)
+        if self.ed_frame_busy:
+            return
+        self.ed_frame_busy = True
+        tok = self.ed_token
+        W, H = self.ed_info["width"], self.ed_info["height"]
+
+        def work(tt, pp):
+            img = editor_engine.grab_frame(pp, tt, width=1280)
+            if img is not None and W and H and abs(img.width / img.height - W / H) > 0.01:
+                # another video with a different shape: fit it inside the frame with black bars, as the export does
+                cw, ch = (img.width, round(img.width * H / W)) if img.width / img.height > W / H \
+                    else (round(img.height * W / H), img.height)
+                box = Image.new("RGB", (cw, ch), (0, 0, 0))
+                box.paste(img, ((cw - img.width) // 2, (ch - img.height) // 2))
+                img = box
+            self.events.put(("ed_frame", tok, tt, img))
+
+        self.ed_frame_want = None
+        threading.Thread(target=work, args=(t, path), daemon=True).start()
+
+    def _ed_frame_arrived(self, t, img):
+        self.ed_frame_busy = False
+        if img is not None:
+            self.ed_frame = img
+            self._ed_draw_preview()
+        if self.ed_frame_want is not None:
+            self._ed_request_frame(*self.ed_frame_want)
+
+    def _ed_look_image(self, img):
+        """The frame with rotation, flip and look applied (the crop is drawn on top)."""
+        from PIL import ImageEnhance
+        e = self.ed
+        rot = e["rotate"] % 360
+        if rot:
+            img = img.transpose({90: Image.ROTATE_270, 180: Image.ROTATE_180, 270: Image.ROTATE_90}[rot])
+        if e["mirror"]:
+            img = img.transpose(Image.FLIP_LEFT_RIGHT)
+        if e["brightness"]:
+            img = ImageEnhance.Brightness(img).enhance(1 + e["brightness"] / 100 * 0.6)
+        if e["contrast"]:
+            img = ImageEnhance.Contrast(img).enhance(1 + e["contrast"] / 100 * 0.5)
+        if e["saturation"]:
+            img = ImageEnhance.Color(img).enhance(1 + e["saturation"] / 100)
+        return img
+
+    def _ed_draw_preview(self):
+        cv = self.ed_canvas
+        cw, ch = cv.winfo_width(), cv.winfo_height()
+        cv.delete("all")
+        if not self.ed or cw < 20 or ch < 20:
+            return
+        if not self.ed_info["has_video"] and not self.ed_in_gap:
+            ic = _draw_icon("music", (139, 147, 161, 255), 40)
+            self.ed_photo = ImageTk.PhotoImage(ic)
+            cv.create_image(cw // 2, ch // 2 - 14, image=self.ed_photo)
+            cv.create_text(cw // 2, ch // 2 + 40, text="Sound only", fill="#8B93A1",
+                           font=(self.fonts["text"], 11))
+            return
+        if self.ed_in_gap:
+            cv.create_text(cw // 2, ch // 2 - 10, text="Gap", fill="#C4C9D2", font=(self.fonts["semi"], 13))
+            cv.create_text(cw // 2, ch // 2 + 14, text="Exports as black. Added audio still plays here.",
+                           fill="#8B93A1", font=(self.fonts["text"], 10))
+            return
+        if self.ed_playing and getattr(self, "ed_play_img", None) is not None:
+            self._ed_draw_playing()
+            return
+        if self.ed_frame is None:
+            cv.create_text(cw // 2, ch // 2, text="Loading…", fill="#8B93A1", font=(self.fonts["text"], 11))
+            return
+        e = self.ed
+        key = (id(self.ed_frame), cw, ch, e["rotate"], e["mirror"], e["brightness"], e["contrast"], e["saturation"])
+        if getattr(self, "_pv_cache", (None,))[0] == key:
+            img = self._pv_cache[1]
+        else:
+            img = self._ed_look_image(self.ed_frame)
+            s = min(cw / img.width, ch / img.height)
+            img = img.resize((max(1, int(img.width * s)), max(1, int(img.height * s))), Image.BILINEAR)
+            self._pv_cache = (key, img)
+        w, h = img.size
+        x0, y0 = (cw - w) // 2, (ch - h) // 2
+        self.ed_view = (x0, y0, w, h)
+        crop = editor_engine.crop_rect(self.ed_info, self.ed)
+        box = None
+        if crop:
+            W, H = editor_engine.display_size(self.ed_info, self.ed)
+            k = w / W
+            box = (int(crop[0] * k), int(crop[1] * k), int((crop[0] + crop[2]) * k), int((crop[1] + crop[3]) * k))
+        pkey = (key, box)
+        if getattr(self, "_pv_photo", (None,))[0] != pkey:
+            if box:
+                dim = Image.eval(img, lambda v: int(v * 0.35))
+                dim.paste(img.crop(box), box[:2])
+                img = dim
+            self._pv_photo = (pkey, ImageTk.PhotoImage(img))
+        self.ed_photo = self._pv_photo[1]
+        cv.create_image(x0, y0, image=self.ed_photo, anchor="nw")
+        if box:
+            acc = self._ed_color(ACCENT)
+            cv.create_rectangle(x0 + box[0], y0 + box[1], x0 + box[2] - 1, y0 + box[3] - 1, outline=acc, width=2)
+            for xx in (box[0], box[2]):
+                for yy in (box[1], box[3]):
+                    cv.create_rectangle(x0 + xx - 4, y0 + yy - 4, x0 + xx + 4, y0 + yy + 4, fill=acc, outline="")
+            cv.configure(cursor="fleur")
+        else:
+            cv.configure(cursor="arrow")
+        self._ed_draw_pips(cv, x0, y0, w, h)
+        area = (x0 + box[0], y0 + box[1], box[2] - box[0], box[3] - box[1]) if box else (x0, y0, w, h)
+        self._ed_draw_cue(cv, *area)
+        self._ed_draw_texts(cv, *area)
+
+    def _ed_draw_cue(self, cv, x0, y0, w, h):
+        """The subtitle line at the playhead, drawn the way the export shows it."""
+        sub = self.ed.get("subs") if self.ed else None
+        if not sub or self.ed["format"] == "MP3":
+            return
+        text = editor_engine.cue_at(getattr(self, "ed_cues", []), self.ed_t)
+        if not text:
+            return
+        px = max(8, int(h * editor_engine.SUB_SIZES.get(sub.get("size"), 19) / 288 * 0.78))  # matches libass
+        font = (self.fonts["semi"], -px, "bold")
+        x, y = x0 + w / 2, y0 + h - h * 14 / 288
+        o = max(1, round(px / 12))
+        for dx in (-o, 0, o):
+            for dy in (-o, 0, o):
+                if dx or dy:
+                    cv.create_text(x + dx, y + dy, text=text, font=font, fill="#000000", anchor="s",
+                                   justify="center", width=w * 0.92)
+        cv.create_text(x, y, text=text, font=font, fill="#FFFFFF", anchor="s", justify="center", width=w * 0.92)
+
+    def _ed_preview_release(self, e):
+        moved_text = self.ed_drag and self.ed_drag[0] in ("text", "pip")
+        self.ed_drag = None
+        if moved_text:
+            self._ed_changed()
+            self._ed_sync_text()
+
+    def _ed_crop_press(self, e):
+        i = self._ed_text_hit(e) if self.ed and not self.ed_playing else None
+        if i is not None:
+            c = self.ed["texts"][i]
+            self.ed_sel = ("t", i)
+            self._ed_push(f"text-move-{i}")
+            self.ed_drag = ("text", i, e.x, e.y, c["x"], c["y"])
+            self._ed_sync_text()
+            self._ed_draw_timeline()
+            self._ed_draw_preview()
+            return
+        hit = self._ed_pip_hit(e) if self.ed and not self.ed_playing else None
+        if hit:
+            pip = editor_engine.track(self.ed, hit[0])[hit[1]]["pip"]
+            self.ed_sel = hit
+            self._ed_push(f"pip-move-{hit}")
+            self.ed_drag = ("pip", hit, e.x, e.y, pip["x"], pip["y"])
+            self._ed_draw_timeline()
+            self._ed_draw_preview()
+            return
+        if self.ed and editor_engine.crop_rect(self.ed_info, self.ed):
+            self._ed_push("crop-move")
+            self.ed_drag = ("crop", e.x, e.y, self.ed["cx"], self.ed["cy"])
+
+    def _ed_crop_move(self, e):
+        if self.ed_drag and self.ed_drag[0] == "pip":
+            _, (k, i), x, y, px, py = self.ed_drag
+            _, _, w, h = self.ed_pip_area
+            pip = editor_engine.track(self.ed, k)[i]["pip"]
+            pip["x"] = round(min(max(px + (e.x - x) / max(w, 1), 0.0), 1.0), 4)
+            pip["y"] = round(min(max(py + (e.y - y) / max(h, 1), 0.0), 1.0), 4)
+            self._ed_draw_preview()
+            return
+        if self.ed_drag and self.ed_drag[0] == "text":
+            _, i, x, y, tx, ty = self.ed_drag
+            _, _, w, h = self.ed_text_area
+            c = self.ed["texts"][i]
+            c["x"] = round(min(max(tx + (e.x - x) / max(w, 1), 0.0), 1.0), 4)
+            c["y"] = round(min(max(ty + (e.y - y) / max(h, 1), 0.0), 1.0), 4)
+            if abs(c["x"] - 0.5) < 0.015:  # click to the centre line
+                c["x"] = 0.5
+            self._ed_draw_preview()
+            return
+        if not self.ed_drag or self.ed_drag[0] != "crop" or not hasattr(self, "ed_view"):
+            return
+        _, x, y, cx, cy = self.ed_drag
+        _, _, w, h = self.ed_view
+        W, H = editor_engine.display_size(self.ed_info, self.ed)
+        c = editor_engine.crop_rect(self.ed_info, self.ed)
+        hx, hy = c[2] / W / 2, c[3] / H / 2
+        self.ed["cx"] = min(max(cx + (e.x - x) / w, hx), 1 - hx)
+        self.ed["cy"] = min(max(cy + (e.y - y) / h, hy), 1 - hy)
+        self._ed_draw_preview()
+
+    # ---- timeline: video tracks (higher ones play on top) and audio tracks. Clips sit where you put them.
+    def _ed_color(self, pair):
+        return pair[1] if ctk.get_appearance_mode() == "Dark" else pair[0]
+
+    def _ed_track_name(self, k):
+        if k == "s":
+            return "Subtitles"
+        if k == "t":
+            return "Text"
+        if k == "v":
+            return "Video 1"
+        return f"Video {int(k[1:]) + 1}" if k[0] == "v" else f"Audio {int(k[1:]) + 1}"
+
+    def _ed_row_order(self):
+        """Tracks from top to bottom: the highest video track first, then audio tracks."""
+        E = editor_engine
+        if not self.ed:
+            return ["v", "a0"]
+        subs = ["s"] if self.ed.get("subs") and self.ed_info["has_video"] else []
+        text = ["t"] if self.ed_info["has_video"] else []
+        return text + list(reversed(E.video_keys(self.ed))) + subs + [k for k in E.track_keys(self.ed) if k[0] == "a"]
+
+    def _ed_geo(self):
+        """Pixel layout of the timeline canvas: a ruler, the tracks, and a row to add tracks."""
+        if getattr(self, "_geo_frozen", None):
+            return self._geo_frozen
+        key = (self.ed_tl.winfo_width(), tuple(self._ed_row_order()), ctk.ScalingTracker.get_widget_scaling(self))
+        cached = getattr(self, "_geo_cache", None)
+        if cached and cached[0] == key:
+            return cached[1]
+        g = self._ed_geo_make()
+        self._geo_cache = (key, g)
+        return g
+
+    def _ed_geo_make(self):
+        sf = ctk.ScalingTracker.get_widget_scaling(self)
+        g = {"sf": sf, "hw": int(150 * sf), "rh": int(20 * sf), "rows": {}}
+        y = g["rh"] + int(4 * sf)
+        for k in self._ed_row_order():
+            h = int({"v": 54, "s": 28, "t": 32}.get(k[0], 40) * sf)
+            g["rows"][k] = (y, y + h)
+            y += h + int(6 * sf)
+        g["add"] = (y, y + int(22 * sf))
+        g["sb"] = (g["add"][1] + int(2 * sf), g["add"][1] + int(10 * sf))
+        g["h"] = g["sb"][1] + int(4 * sf)
+        g["x0"] = g["hw"] + int(6 * sf)
+        g["x1"] = max(self.ed_tl.winfo_width() - int(12 * sf), g["x0"] + 10)
+        return g
+
+    def _ed_view_len(self):
+        """Seconds shown across the timeline. Kept steady while something is being dragged."""
+        if self.ed_drag and self.ed_drag[0] in ("move", "left", "right"):
+            return self.ed_drag[-1]
+        if getattr(self, "_vl_frozen", None) is not None:
+            return self._vl_frozen
+        return max(editor_engine.timeline_end(self.ed) * 1.12 + 1.0, 5.0)
+
+    def _ed_span(self):
+        """Seconds visible across the timeline at the current zoom."""
+        return self._ed_view_len() / max(self.ed_zoom, 1.0)
+
+    def _ed_clamp_scroll(self):
+        self.ed_scroll = min(max(self.ed_scroll, 0.0), max(self._ed_view_len() - self._ed_span(), 0.0))
+
+    def _ed_x(self, T):
+        g = self._ed_geo()
+        return g["x0"] + (g["x1"] - g["x0"]) * (T - self.ed_scroll) / self._ed_span()
+
+    def _ed_T_at(self, x):
+        g = self._ed_geo()
+        return max(self.ed_scroll + max(x - g["x0"], 0) / max(g["x1"] - g["x0"], 1) * self._ed_span(), 0.0)
+
+    def ed_zoom_by(self, factor, x=None):
+        """Zoom the timeline (factor 0 = show everything), keeping the time under x (or the playhead) still."""
+        if not self.ed:
+            return
+        g = self._ed_geo()
+        view = self._ed_view_len()
+        zmax = max(view / 1.0, 1.0)  # at most about one second across
+        old = self.ed_zoom
+        self.ed_zoom = 1.0 if factor == 0 else min(max(old * factor, 1.0), zmax)
+        if x is None:
+            xp = self._ed_x(self.ed_t)
+            x = xp if g["x0"] <= xp <= g["x1"] else (g["x0"] + g["x1"]) / 2
+        T = self.ed_scroll + max(x - g["x0"], 0) / max(g["x1"] - g["x0"], 1) * view / old
+        self.ed_scroll = T - max(x - g["x0"], 0) / max(g["x1"] - g["x0"], 1) * self._ed_span()
+        self._ed_clamp_scroll()
+        self.ed_zoom_lbl.configure(text="Fit" if self.ed_zoom <= 1.001 else f"{self.ed_zoom:.0f}×"
+                                   if self.ed_zoom >= 10 else f"{self.ed_zoom:.1f}×")
+        self._ed_draw_timeline()
+
+    def _ed_wheel_zoom(self, e):
+        self.ed_zoom_by(1.25 if e.delta > 0 else 0.8, e.x)
+        return "break"
+
+    def _ed_wheel_scroll(self, e):
+        if not self.ed or self.ed_zoom <= 1.001:
+            return None
+        self.ed_scroll -= (e.delta / 120) * self._ed_span() * 0.15
+        self._ed_clamp_scroll()
+        self._ed_draw_timeline()
+        return "break"
+
+    def _ed_follow(self):
+        """Scroll so the playhead is in view (when zoomed in)."""
+        if self.ed_zoom <= 1.001 or self.ed_drag:
+            return False
+        span = self._ed_span()
+        if self.ed_scroll <= self.ed_t <= self.ed_scroll + span:
+            return False
+        self.ed_scroll = self.ed_t - (span * 0.05 if self.ed_playing else span / 2)
+        self._ed_clamp_scroll()
+        return True
+
+    def _ed_timeline_resized(self):
+        if not self.ed:
+            return
+        g = self._ed_geo()
+        if int(self.ed_tl.cget("height")) != g["h"]:
+            self.ed_tl.configure(height=g["h"])
+        if self.ed_info["has_video"] and not self.ed_tile_n:
+            self.ed_tile_n = 48
+            self.ed_tiles = {}
+            self._ed_make_tiles(self.ed_info["path"], self.ed_info["duration"], 48)
+        self._ed_draw_timeline()
+
+    def _ed_make_tiles(self, path, dur, n):
+        """Small frames along a video, for drawing its clips on the timeline."""
+        tok = self.ed_token
+        height = int(54 * ctk.ScalingTracker.get_widget_scaling(self)) * 2
+
+        def one(i):
+            img = editor_engine.grab_frame(path, (i + 0.5) * dur / n, height=height)
+            self.events.put(("ed_tile", tok, path, i, img))
+
+        for i in range(n):
+            self.thumb_pool.submit(one, i)
+
+    def _ed_tiles_for(self, path):
+        """(tiles, count, duration) for a video file used on the timeline."""
+        if path == self.ed_info["path"]:
+            return self.ed_tiles, self.ed_tile_n, self.ed_info["duration"]
+        x = self.ed_xtiles.get(path)
+        return (x["tiles"], x["n"], x["dur"]) if x else ({}, 0, 1.0)
+
+    def _ed_icon_photo(self, name, px, color):
+        key = ("tl", name, px, color)
+        if key not in self._icons:
+            img = _draw_icon(name, _hex_rgba(color), px).resize((px, px), Image.LANCZOS)
+            self._icons[key] = ImageTk.PhotoImage(img)
+        return self._icons[key]
+
+    def _ed_round(self, img, radius, bg):
+        w, h = img.size
+        mask = Image.new("L", (w * 2, h * 2), 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, w * 2 - 1, h * 2 - 1), radius=radius * 2, fill=255)
+        mask = mask.resize((w, h), Image.LANCZOS)
+        out = Image.new("RGB", (w, h), _hex_rgba(bg)[:3])
+        out.paste(img, (0, 0), mask)
+        return out
+
+    def _ed_clip_image(self, t, c, w, h):
+        """Picture for one clip: film frames for video, a waveform for sound."""
+        info = self.ed_info
+        if t == "t":
+            return Image.new("RGB", (w, h), _hex_rgba(self._ed_color(GREEN_SOFT))[:3])
+        if t[0] == "v" and info["has_video"]:
+            img = Image.new("RGB", (w, h), _hex_rgba(self._ed_color(INPUT))[:3])
+            tiles, n, dur = self._ed_tiles_for(c.get("path", info["path"]))
+            slot = max(int(h * info["width"] / max(info["height"], 1)), 12)
+            if n:
+                for sx in range(0, w, slot):
+                    src = c["a"] + (sx + slot / 2) / max(w, 1) * (c["b"] - c["a"])
+                    tile = tiles.get(min(n - 1, max(0, int(src / dur * n))))
+                    if tile is None:
+                        continue
+                    sc = max(slot / tile.width, h / tile.height)
+                    t2 = tile.resize((max(1, int(tile.width * sc)), max(1, int(tile.height * sc))), Image.BILINEAR)
+                    left = (t2.width - slot) // 2
+                    img.paste(t2.crop((left, (t2.height - h) // 2, left + slot, (t2.height - h) // 2 + h)), (sx, 0))
+            return img
+        # sound: soft accent block with the real waveform, and a strip on top for the name
+        img = Image.new("RGB", (w, h), _hex_rgba(self._ed_color(ACCENT_SOFT))[:3])
+        peaks = self.ed_waves.get(c.get("path") or info["path"]) or []
+        d = ImageDraw.Draw(img)
+        col = _hex_rgba(self._ed_color(ACCENT))[:3]
+        top = int(15 * ctk.ScalingTracker.get_widget_scaling(self)) if t[0] == "a" else 0
+        mid = top + (h - top) // 2
+        span = c["b"] - c["a"]
+        for x in range(0, w, 2):
+            if peaks:
+                s0 = (c["a"] + x / w * span) * 50
+                s1 = (c["a"] + (x + 2) / w * span) * 50
+                seg = peaks[int(s0):max(int(s1), int(s0) + 1)]
+                v = max(seg) if seg else 0
+            else:
+                v = 0.15
+            amp = max(1, v * ((h - top) * 0.42))
+            d.line((x, mid - amp, x, mid + amp), fill=col, width=1)
+        return img
+
+    def _ed_header_buttons(self, k, g):
+        """{name: (x, y)} of the round buttons in track k's header, right to left: add, mute, remove."""
+        sf = g["sf"]
+        y0, y1 = g["rows"][k]
+        mid = (y0 + y1) // 2
+        r = 11 * sf
+        x = g["hw"] - 12 * sf
+        if k == "s":
+            return {"remove": (x + 3 * sf, mid)}
+        if k == "t":
+            return {"add": (x, mid)}
+        out = {}
+        if k[0] == "a" or self.ed_info["has_video"]:
+            out["add"] = (x, mid)
+            x -= 2 * r + 4 * sf
+        if k != "v" or self.ed_info["has_audio"]:
+            out["mute"] = (x, mid)
+            x -= 2 * r + 4 * sf
+        if k != "v" and not (k[0] == "a" and len(self.ed["audio"]) <= 1):
+            out["remove"] = (x + 3 * sf, mid)
+        return out
+
+    def _ed_draw_timeline(self):
+        self._vl_frozen = self._geo_frozen = None
+        if self.ed:
+            self._vl_frozen = self._ed_view_len()  # the same all through this redraw
+            self._geo_frozen = self._ed_geo()
+        try:
+            self._ed_draw_timeline_now()
+        finally:
+            self._vl_frozen = self._geo_frozen = None
+
+    def _ed_clip_photo(self, k, c, part, cw, h, sf, lane_col):
+        """Rounded picture of (the visible part of) a clip, kept for reuse while nothing about it changes."""
+        cache = self.__dict__.setdefault("_clip_photos", {})
+        path = c.get("path") or self.ed_info["path"]
+        if k[0] == "v":
+            tiles = self._ed_tiles_for(path)[0]
+            extra = len(tiles)
+        elif k == "t":
+            extra = 0
+        else:
+            extra = bool(self.ed_waves.get(path))
+        key = (k[0] if k != "t" else "t", path, round(part["a"], 3), round(part["b"], 3), cw, h, lane_col, extra,
+               self._ed_color(ACCENT))
+        ph = cache.get(key)
+        if ph is None:
+            if len(cache) > 400:
+                cache.clear()
+            ph = ImageTk.PhotoImage(self._ed_round(self._ed_clip_image(k, part, cw, h), int(6 * sf), lane_col))
+            cache[key] = ph
+        return ph
+
+    def _ed_lane_photo(self, w, h, lane_col, card, sf):
+        cache = self.__dict__.setdefault("_lane_photos", {})
+        key = (w, h, lane_col, card)
+        if key not in cache:
+            cache[key] = ImageTk.PhotoImage(self._ed_round(Image.new("RGB", (w, h), _hex_rgba(lane_col)[:3]),
+                                                           int(8 * sf), card))
+        return cache[key]
+
+    def _ed_draw_timeline_now(self):
+        cv = self.ed_tl
+        card = self._ed_color(CARD)
+        cv.configure(bg=card)
+        cv.delete("all")
+        if not self.ed:
+            return
+        g = self._ed_geo()
+        if int(cv.cget("height")) != g["h"]:
+            cv.configure(height=g["h"])
+        if cv.winfo_width() < g["x0"] + 20:
+            return
+        E, sf = editor_engine, g["sf"]
+        muted, faint, acc = self._ed_color(MUTED), self._ed_color(FAINT), self._ed_color(ACCENT)
+        lane_col = self._ed_color(INPUT)
+        font, fsemi = (self.fonts["text"], 9), (self.fonts["semi"], 10)
+        # ruler
+        self._ed_clamp_scroll()
+        span = self._ed_span()
+        step = next((s for s in (0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200)
+                     if (g["x1"] - g["x0"]) * s / span >= 70 * sf), 1200)
+        t = -(-self.ed_scroll // step) * step  # first tick inside the view
+        while t <= self.ed_scroll + span:
+            x = self._ed_x(t)
+            cv.create_line(x, g["rh"] - 6 * sf, x, g["rh"], fill=faint)
+            cv.create_text(x + 3 * sf, g["rh"] - 8 * sf, text=fmt_clock(t, step < 1), anchor="sw", fill=faint,
+                           font=font)
+            t += step
+        # tracks: lane, name and the header buttons
+        self.ed_strip_photos = []
+        r = 11 * sf
+        for k, (y0, y1) in g["rows"].items():
+            ph = self._ed_lane_photo(int(g["x1"] - g["x0"] + 8 * sf), y1 - y0, lane_col, card, sf)
+            self.ed_strip_photos.append(ph)
+            cv.create_image(g["x0"] - 4 * sf, y0, image=ph, anchor="nw")
+            mid = (y0 + y1) // 2
+            is_v = k[0] == "v"
+            cv.create_image(8 * sf, mid, image=self._ed_icon_photo(
+                "video" if is_v else "cc" if k == "s" else "text" if k == "t" else "music", int(13 * sf), muted),
+                anchor="w")
+            cv.create_text(26 * sf, mid, anchor="w", fill=self._ed_color(TEXT2), font=fsemi,
+                           text=self._ed_track_name(k))
+            if k == "s":
+                bx, by = self._ed_header_buttons(k, g)["remove"]
+                rr = 8 * sf
+                cv.create_oval(bx - rr, by - rr, bx + rr, by + rr, outline="", fill=self._ed_color(HOVER))
+                cv.create_image(bx, by, image=self._ed_icon_photo("close", int(10 * sf), muted))
+                fill, ink = self._ed_color(AMBER_SOFT), self._ed_color(AMBER)
+                for a, b, text in getattr(self, "ed_cues", []):
+                    xa, xb = self._ed_x(a) + 1, self._ed_x(b) - 1
+                    if xb < g["x0"] or xa > g["x1"]:
+                        continue
+                    xa, xb = max(xa, g["x0"] - 2 * sf), min(xb, g["x1"] + 2 * sf)
+                    if xb - xa < 2:
+                        xb = xa + 2
+                    cv.create_rectangle(xa, y0 + 3 * sf, xb, y1 - 3 * sf, fill=fill, outline=ink, width=1)
+                    room = int((xb - xa - 8 * sf) / (6.2 * sf))
+                    if room >= 4:
+                        first = text.split("\n")[0]
+                        cv.create_text(xa + 4 * sf, mid, anchor="w", fill=ink, font=font,
+                                       text=first if len(first) <= room else first[:room - 1] + "…")
+                continue
+            off = self.ed["mute"] if k == "v" else False if k == "t" else E.lane(self.ed, k)["mute"]
+            for name, (bx, by) in self._ed_header_buttons(k, g).items():
+                if name == "add":
+                    cv.create_oval(bx - r, by - r, bx + r, by + r, fill=self._ed_color(ACCENT_SOFT), outline="")
+                    cv.create_image(bx, by, image=self._ed_icon_photo("plus", int(12 * sf),
+                                                                      self._ed_color(ACCENT_TEXT)))
+                elif name == "mute":
+                    cv.create_oval(bx - r, by - r, bx + r, by + r, outline="",
+                                   fill=self._ed_color(RED_SOFT if off else HOVER))
+                    cv.create_image(bx, by, image=self._ed_icon_photo("speaker_off" if off else "speaker",
+                                                                      int(13 * sf),
+                                                                      self._ed_color(RED if off else TEXT2)))
+                else:
+                    rr = 8 * sf
+                    cv.create_oval(bx - rr, by - rr, bx + rr, by + rr, outline="", fill=self._ed_color(HOVER))
+                    cv.create_image(bx, by, image=self._ed_icon_photo("close", int(10 * sf), muted))
+            if not E.track(self.ed, k):
+                tip = ("Click + to add a title or any text on the picture" if k == "t" else
+                       "Empty track. Click + to add music or a sound" if not is_v else
+                       "Empty video track. Click + to add a video, or drag a clip here. Higher tracks play on top")
+                cv.create_text(g["x0"] + 10 * sf, mid, anchor="w", fill=faint, font=font, text=tip)
+            if off and k != "v":
+                cv.create_text(g["x1"] - 6 * sf, y0 + 3 * sf, anchor="ne", fill=self._ed_color(RED), font=font,
+                               text="Muted")
+        ay0, ay1 = g["add"]
+        self.ed_add_links = []
+        x = 8 * sf
+        links = ([("video", "+  Add video track")] if self.ed_info["has_video"] else []) + [
+            ("audio", "+  Add audio track")]
+        for kind, text in links:
+            cv.create_text(x, (ay0 + ay1) // 2, anchor="w", fill=self._ed_color(ACCENT_TEXT), font=fsemi, text=text)
+            mk = (fsemi, text)
+            wtxt = self.__dict__.setdefault("_measures", {}).get(mk)
+            if wtxt is None:
+                wtxt = self._measures[mk] = tkfont.Font(font=fsemi).measure(text)
+            self.ed_add_links.append((kind, x, x + wtxt))
+            x += wtxt + 22 * sf
+        # clips (the one being dragged is drawn last, on top)
+        order = [(k, i) for k in self._ed_row_order() if k != "s" for i in range(len(E.track(self.ed, k)))]
+        if self.ed_drag and self.ed_drag[0] == "move" and (self.ed_drag[1], self.ed_drag[2]) in order:
+            order.remove((self.ed_drag[1], self.ed_drag[2]))
+            order.append((self.ed_drag[1], self.ed_drag[2]))
+        for k, i in order:
+            c = E.track(self.ed, k)[i]
+            y0, y1 = g["rows"][k]
+            end = E.clip_end(self.ed, c, k)
+            lo, hi = self._ed_T_at(g["x0"] - 4 * sf) if self.ed_scroll > 0 else -1.0, self._ed_T_at(g["x1"] + 4 * sf)
+            if end <= lo or c["at"] >= hi:
+                continue
+            va, vb = max(c["at"], lo), min(end, hi)
+            sp = E.clip_speed(self.ed, c, k)
+            part = dict(c, a=c["a"] + (va - c["at"]) * sp, b=c["a"] + (vb - c["at"]) * sp)
+            cut_l, cut_r = va > c["at"], vb < end
+            xa = int(self._ed_x(va)) + (0 if cut_l else 1)
+            xb = int(self._ed_x(vb)) - (0 if cut_r else 1)
+            cw = max(xb - xa, 3)
+            ph = self._ed_clip_photo(k, c, part, cw, y1 - y0, sf, lane_col)
+            self.ed_strip_photos.append(ph)
+            cv.create_image(xa, y0, image=ph, anchor="nw")
+            if k[0] == "a":
+                cv.create_text(xa + 6 * sf, y0 + 2 * sf, anchor="nw", text=shorten(c.get("name", ""), 40),
+                               fill=self._ed_color(ACCENT_TEXT), font=font)
+                fin, fout = c.get("fin", 0), c.get("fout", 0)
+                if fin and not cut_l:
+                    cv.create_line(xa, y1 - 2, self._ed_x(c["at"] + fin), y0 + 15 * sf, fill=acc, width=2)
+                if fout and not cut_r:
+                    cv.create_line(self._ed_x(end - fout), y0 + 15 * sf, xa + cw, y1 - 2, fill=acc, width=2)
+                if c.get("vol", 1.0) != 1.0 and cw > 70 * sf:
+                    cv.create_text(xa + cw - 6 * sf, y0 + 2 * sf, anchor="ne", text=f"{c['vol'] * 100:.0f}%",
+                                   fill=self._ed_color(ACCENT_TEXT), font=font)
+            elif k == "t":
+                room = int((cw - 10 * sf) / (6.2 * sf))
+                if room >= 2:
+                    first = (c.get("text") or "").strip().split("\n")[0] or "(empty)"
+                    cv.create_text(xa + 6 * sf, (y0 + y1) / 2, anchor="w", fill=self._ed_color(GREEN), font=fsemi,
+                                   text=first if len(first) <= room else first[:max(room - 1, 1)] + "…")
+            elif c.get("muted") and cw > 26 * sf:
+                cv.create_oval(xa + 4 * sf, y0 + 4 * sf, xa + 22 * sf, y0 + 22 * sf, fill="#0E1116", outline="")
+                cv.create_image(xa + 13 * sf, y0 + 13 * sf,
+                                image=self._ed_icon_photo("speaker_off", int(11 * sf), "#FFFFFF"))
+            if self.ed_sel == (k, i):
+                cv.create_rectangle(xa, y0 - 1, xa + cw, y1 + 1, outline=acc, width=max(2, int(2.5 * sf)))
+                for x in [x for x, cut in ((xa, cut_l), (xa + cw, cut_r)) if not cut]:
+                    cv.create_rectangle(x - 4 * sf, y0 - 1, x + 4 * sf, y1 + 1, fill=acc, outline="")
+                    cv.create_line(x, (y0 + y1) / 2 - 7 * sf, x, (y0 + y1) / 2 + 7 * sf, fill="#FFFFFF", width=2)
+        # transitions: a badge on every cut between touching clips on Video 1
+        self.ed_cut_badges = []
+        if "v" in g["rows"] and not (self.ed_drag and self.ed_drag[0] in ("move", "left", "right")):
+            have = E.cut_transitions(self.ed)
+            vy0, _ = g["rows"]["v"]
+            by, rb = vy0 + 12 * sf, 9 * sf
+            for T, q in E.cuts(self.ed):
+                bx = self._ed_x(T)
+                if not g["x0"] <= bx <= g["x1"]:
+                    continue
+                on = id(self.ed["clips"][q]) in have
+                cv.create_oval(bx - rb, by - rb, bx + rb, by + rb, outline=card if on else self._ed_color(BORDER_STRONG),
+                               width=2 if on else 1, fill=acc if on else self._ed_color(CARD))
+                cv.create_image(bx, by, image=self._ed_icon_photo("transition", int(10 * sf),
+                                                                  "#FFFFFF" if on else muted))
+                self.ed_cut_badges.append((bx, by, q))
+        # snapping guide while dragging
+        if self.ed_snap is not None and self.ed_drag:
+            xs = self._ed_x(self.ed_snap)
+            if g["x0"] <= xs <= g["x1"]:
+                last = list(g["rows"].values())[-1][1]
+                cv.create_line(xs, g["rh"] - 4, xs, last + 4, fill=self._ed_color(AMBER), width=2, dash=(4, 3))
+        # scrollbar, when zoomed in
+        sy0, sy1 = g["sb"]
+        if self.ed_zoom > 1.001:
+            w = g["x1"] - g["x0"]
+            view = self._ed_view_len()
+            ta = g["x0"] + w * self.ed_scroll / view
+            tb = max(ta + 24 * sf, g["x0"] + w * (self.ed_scroll + self._ed_span()) / view)
+            cv.create_line(g["x0"], (sy0 + sy1) / 2, g["x1"], (sy0 + sy1) / 2, fill=self._ed_color(HOVER),
+                           width=int(sy1 - sy0), capstyle="round")
+            cv.create_line(ta, (sy0 + sy1) / 2, tb, (sy0 + sy1) / 2, fill=self._ed_color(BORDER_STRONG),
+                           width=int(sy1 - sy0), capstyle="round")
+            self.ed_sb_thumb = (ta, tb)
+        self._ed_draw_playhead()
+
+    def _ed_draw_playhead(self):
+        """Move only the playhead (cheap: used while playing and scrubbing)."""
+        cv = self.ed_tl
+        cv.delete("ph")
+        if not self.ed:
+            return
+        if self._ed_follow():
+            self._ed_draw_timeline()  # draws the playhead again
+            return
+        g = self._ed_geo()
+        sf, col = g["sf"], self._ed_color(TEXT)
+        last = list(g["rows"].values())[-1][1]
+        xp = self._ed_x(self.ed_t)
+        if not g["x0"] - 2 <= xp <= g["x1"] + 2:
+            return
+        cv.create_line(xp, g["rh"] - 2, xp, last + 2, fill=col, width=2, tags=("ph",))
+        cv.create_polygon(xp - 6 * sf, g["rh"] - 9 * sf, xp + 6 * sf, g["rh"] - 9 * sf, xp, g["rh"],
+                          fill=col, outline="", tags=("ph",))
+
+    def _ed_row(self, y):
+        g = self._ed_geo()
+        for k, (y0, y1) in g["rows"].items():
+            if y0 <= y <= y1:
+                return k
+        if g["add"][0] <= y <= g["add"][1]:
+            return "add"
+        return None
+
+    def _ed_tl_press(self, e):
+        if not self.ed:
+            return
+        self.ed_tl.focus_set()
+        self.ed_resume = self.ed_playing
+        if self.ed_playing:
+            self._ed_stop_playback(show_frame=False)
+        g = self._ed_geo()
+        self.ed_snap_ph = self.ed_t
+        if self.ed_zoom > 1.001 and g["sb"][0] - 3 <= e.y <= g["sb"][1] + 3 and e.x >= g["x0"]:
+            ta, tb = getattr(self, "ed_sb_thumb", (0, 0))
+            if not ta <= e.x <= tb:  # jump there, then drag
+                self.ed_scroll += (e.x - (ta + tb) / 2) * self._ed_view_len() / max(g["x1"] - g["x0"], 1)
+                self._ed_clamp_scroll()
+                self._ed_draw_timeline()
+            self.ed_drag = ("sb", e.x, self.ed_scroll)
+            return
+        row = self._ed_row(e.y)
+        if row == "add":
+            for kind, xa, xb in getattr(self, "ed_add_links", []):
+                if xa - 4 <= e.x <= xb + 4:
+                    self.ed_new_track(kind)
+            return
+        if e.x < g["hw"]:
+            if row:
+                self._ed_header_click(row, e.x, e.y, g)
+            return
+        for bx, by, q in getattr(self, "ed_cut_badges", []):
+            if (e.x - bx) ** 2 + (e.y - by) ** 2 <= (11 * g["sf"]) ** 2:
+                self.ed_resume = False
+                self.ed_transition_menu(q, e.x_root, e.y_root)
+                return
+        if row == "s":
+            row = None  # the subtitles lane only moves the playhead
+        view = self._ed_view_len()
+        pps = (g["x1"] - g["x0"]) / self._ed_span()
+        E = editor_engine
+        if row and self.ed_sel and self.ed_sel[0] == row and self.ed_sel[1] < len(E.track(self.ed, row)):
+            i = self.ed_sel[1]
+            c = E.track(self.ed, row)[i]
+            for side, x in (("left", self._ed_x(c["at"])), ("right", self._ed_x(E.clip_end(self.ed, c, row)))):
+                if abs(e.x - x) <= 8 * g["sf"]:
+                    self._ed_push(None)
+                    self.ed_drag = (side, row, i, dict(c), e.x, pps, view)
+                    return
+        T = self._ed_T_at(e.x)
+        i = E.clip_at(self.ed, T, row) if row else None
+        if i is not None:
+            self.ed_sel = (row, i)
+            self.ed_drag = ("press", row, i, e.x, E.track(self.ed, row)[i]["at"], pps, view)
+        else:
+            if row:
+                self.ed_sel = None
+            self.ed_drag = ("seek",)
+        self._ed_seek(T)
+
+    def _ed_header_click(self, row, x, y, g):
+        for name, (bx, by) in self._ed_header_buttons(row, g).items():
+            if abs(x - bx) <= 12 * g["sf"] and abs(y - by) <= 12 * g["sf"]:
+                if name == "add":
+                    if row == "t":
+                        self.ed_add_text()
+                    elif row[0] == "v":
+                        self.ed_add_video(row)
+                    else:
+                        self.ed_add_audio(row)
+                elif name == "mute":
+                    if row == "v":
+                        self.ed_toggle_video_sound()
+                    else:
+                        self._ed_push(None)
+                        ln = editor_engine.lane(self.ed, row)
+                        ln["mute"] = not ln["mute"]
+                        self._ed_changed()
+                elif row == "s":
+                    self.ed_remove_subs()
+                else:
+                    self.ed_remove_track(row)
+                return
+
+    def _ed_tl_move(self, e):
+        if not self.ed or not self.ed_drag:
+            return
+        kind = self.ed_drag[0]
+        E = editor_engine
+        if kind == "sb":
+            g = self._ed_geo()
+            self.ed_scroll = self.ed_drag[2] + (e.x - self.ed_drag[1]) * self._ed_view_len() / max(g["x1"] - g["x0"], 1)
+            self._ed_clamp_scroll()
+            self._ed_draw_timeline()
+            return
+        free = bool(e.state & 0x20000) or bool(e.state & 0x0008)  # hold Alt to place freely
+        if kind == "seek":
+            self._ed_seek(self._ed_T_at(e.x), light=True)
+            return
+        if kind == "press":
+            _, row, i, x0, at0, pps, view = self.ed_drag
+            if abs(e.x - x0) < 5 and self._ed_row(e.y) == row:
+                return
+            self._ed_push(None)
+            self.ed_drag = ("move", row, i, x0, at0, pps, view)
+            kind = "move"
+        if kind == "move":
+            _, row, i, x0, at0, pps, view = self.ed_drag
+            target = self._ed_row(e.y)
+            if target and target != "add" and target != row and target[0] == row[0]:
+                c = E.track(self.ed, row).pop(i)  # clips can move to another track of the same kind
+                E.track(self.ed, target).append(c)
+                row, i = target, len(E.track(self.ed, target)) - 1
+                self.ed_drag = ("move", row, i, x0, at0, pps, view)
+                self.ed_sel = (row, i)
+            c = E.track(self.ed, row)[i]
+            at = max(0.0, at0 + (e.x - x0) / pps)
+            L = E.clip_end(self.ed, c, row) - c["at"]
+            self.ed_snap = None
+            if not free:
+                best = None
+                for p in self._ed_snap_points(row, i):
+                    for d in (p - at, p - (at + L)):
+                        if abs(d) * pps <= 9 * self._ed_geo()["sf"] and (best is None or abs(d) < abs(best[0])):
+                            best = (d, p)
+                if best and at + best[0] >= 0:
+                    at, self.ed_snap = at + best[0], best[1]
+            c["at"] = round(max(0.0, at), 3)
+            self._ed_draw_timeline()
+            return
+        side, row, i, c0, x0, pps, _ = self.ed_drag
+        c = E.track(self.ed, row)[i]
+        sp = E.clip_speed(self.ed, c, row)
+        before, after = E.neighbours(self.ed, i, row)
+        dT = (e.x - x0) / pps
+        self.ed_snap = None
+        if not free:
+            edge = c0["at"] if side == "left" else E.clip_end(self.ed, c0, row)
+            best = min(((p - (edge + dT), p) for p in self._ed_snap_points(row, i)), key=lambda q: abs(q[0]),
+                       default=None)
+            if best and abs(best[0]) * pps <= 9 * self._ed_geo()["sf"]:
+                dT += best[0]
+                self.ed_snap = best[1]
+        if row == "t":  # text has no source to run out of: it can grow either way
+            if side == "left":
+                dT = min(max(dT, before - c0["at"], -c0["at"]), c0["b"] - c0["a"] - E.MIN_CLIP)
+                c["at"], c["b"] = round(c0["at"] + dT, 3), round(c0["b"] - dT, 3)
+                self.ed_t = c["at"]
+            else:
+                c["b"] = round(max(min(c0["b"] + dT, c0["a"] + after - c0["at"]), c0["a"] + E.MIN_CLIP), 3)
+                self.ed_t = E.clip_end(self.ed, c, row) - 0.02
+            self._ed_update_info()
+            self._ed_draw_timeline()
+            self._ed_draw_preview()
+            return
+        if side == "left":
+            dT = min(max(dT, before - c0["at"], -c0["a"] / sp), (c0["b"] - c0["a"] - E.MIN_CLIP) / sp)
+            c["a"], c["at"] = round(c0["a"] + dT * sp, 3), round(c0["at"] + dT, 3)
+            self.ed_t, show = c["at"], c["a"]
+        else:
+            src_max = c0.get("src_dur", self.ed_info["duration"] if row[0] == "v" else c0["b"])
+            b = min(c0["b"] + dT * sp, src_max, c0["a"] + (after - c0["at"]) * sp)
+            c["b"] = round(max(b, c0["a"] + E.MIN_CLIP), 3)
+            self.ed_t, show = E.clip_end(self.ed, c, row) - 0.02, c["b"] - 0.05
+        if row[0] == "v":
+            self._ed_request_frame(max(show, 0), c.get("path"))
+        self._ed_update_info()
+        self._ed_draw_timeline()
+
+    def _ed_snap_points(self, row, i):
+        """Times a dragged clip or edge clicks to: the start, the playhead and every other clip's ends."""
+        E = editor_engine
+        pts = {0.0, round(getattr(self, "ed_snap_ph", self.ed_t), 3)}
+        for k in E.track_keys(self.ed) + ["t"]:
+            for j, c in enumerate(E.track(self.ed, k)):
+                if (k, j) != (row, i):
+                    pts.add(c["at"])
+                    pts.add(E.clip_end(self.ed, c, k))
+        return pts
+
+    def _ed_tl_release(self, e):
+        drag = self.ed_drag
+        self.ed_drag = None
+        self.ed_snap = None
+        if drag and drag[0] == "sb":
+            return
+        if drag and self.ed:
+            if drag[0] == "move":
+                row = drag[1]
+                self.ed_sel = (row, editor_engine.place(self.ed, drag[2], row, pointer=self._ed_T_at(e.x)))
+                self._ed_seek(self.ed_t)
+                self._ed_changed()
+            elif drag[0] in ("left", "right"):
+                self._ed_changed()
+            else:
+                self._ed_draw_timeline()
+        if getattr(self, "ed_resume", False):
+            self.ed_resume = False
+            self._ed_start_playback()
+
+    def _ed_seek(self, T, changed=False, light=False):
+        E = editor_engine
+        self.ed_t = min(max(T, 0.0), max(E.timeline_end(self.ed), 0.0))
+        at = E.frame_at(self.ed_info, self.ed, self.ed_t) if self.ed_info["has_video"] else None
+        self.ed_in_gap = self.ed_info["has_video"] and at is None
+        if at is not None:
+            self._ed_request_frame(at[1], at[0])
+        else:
+            self._ed_draw_preview()
+        self._ed_update_info()
+        if light:
+            self._ed_draw_playhead()
+        else:
+            self._ed_draw_timeline()
+
+    def _ed_step(self, n):
+        if self.ed:
+            if self.ed_playing:
+                self._ed_stop_playback(show_frame=False)
+            self._ed_seek(self.ed_t + n / max(self.ed_info["fps"], 1))
+
+    def _ed_key(self, fn):
+        if self.current_page != "editor" or not self.ed:
+            return
+        if isinstance(self.focus_get(), (tk.Entry, tk.Text)):
+            return
+        fn()
+
+    # ---- right-click menu on clips
+    def _ed_tl_menu(self, e):
+        if not self.ed:
+            return
+        E = editor_engine
+        g = self._ed_geo()
+        row = self._ed_row(e.y)
+        if not row or row in ("add", "s") or e.x < g["hw"]:
+            return
+        i = E.clip_at(self.ed, self._ed_T_at(e.x), row)
+        if i is None:
+            return
+        if self.ed_playing:
+            self._ed_stop_playback(show_frame=False)
+        self.ed_sel = (row, i)
+        self._ed_draw_timeline()
+        self._ed_update_info()
+        c = E.track(self.ed, row)[i]
+        inside = c["at"] < self.ed_t < E.clip_end(self.ed, c, row)
+        items = []
+        if row == "t":
+            self._ed_sync_text()
+            items = [{"label": "Edit text", "icon": "text", "command": self.ed_focus_text},
+                     {"label": "Duplicate", "icon": "copy", "hint": "Right after it",
+                      "command": lambda: self.ed_duplicate_text(i)},
+                     {"label": "Split at playhead", "icon": "split", "hint": "S" if inside else "Move playhead here",
+                      "enabled": inside, "command": self.ed_split},
+                     None,
+                     {"label": "Delete text", "icon": "trash", "hint": "Del", "danger": True,
+                      "command": self.ed_delete_clip}]
+            self.popup.show(e.x_root, e.y_root, items)
+            return
+        if row[0] == "v":
+            has = c.get("has_audio", self.ed_info["has_audio"])
+            if c.get("muted"):
+                items.append({"label": "Turn sound back on", "icon": "speaker",
+                              "command": lambda: self.ed_clip_sound(row, i)})
+            else:
+                items.append({"label": "Separate audio", "icon": "music", "enabled": bool(has),
+                              "hint": "" if has else "No sound",
+                              "command": lambda: self.ed_separate_audio([(row, i)])})
+            if row != "v":
+                pip = c.get("pip")
+                items.append({"label": "Full size" if pip else "Picture in picture", "icon": "video",
+                              "hint": "" if pip else "Small, in a corner",
+                              "command": lambda: self.ed_set_pip(row, i, None if pip else E.new_pip())})
+                if pip:
+                    for name, sc in E.PIP_SIZES.items():
+                        items.append({"label": f"{name} size", "hint": "✓" if abs(pip["scale"] - sc) < 0.01 else "",
+                                      "command": lambda sc=sc: self.ed_set_pip(row, i, dict(pip, scale=sc))})
+                    for name, (x, y) in E.PIP_SPOTS.items():
+                        items.append({"label": name, "hint": "✓" if (pip["x"], pip["y"]) == (x, y) else "",
+                                      "command": lambda x=x, y=y: self.ed_set_pip(row, i, dict(pip, x=x, y=y))})
+            if row == "v" and any(q == i for _, q in E.cuts(self.ed)):
+                cur = (c.get("tin") or {}).get("type")
+                items.append({"label": "Transition from the clip before", "icon": "transition",
+                              "hint": cur or "None", "command": lambda: self.ed_transition_menu(i, e.x_root, e.y_root)})
+            items.append(None)
+        items += [
+            {"label": "Split at playhead", "icon": "split", "hint": "S" if inside else "Move playhead here",
+             "enabled": inside, "command": self.ed_split},
+            {"label": "Copy to a new track", "icon": "copy", "command": lambda: self.ed_copy_to_track(row, i)},
+            None,
+            {"label": "Delete clip", "icon": "trash", "hint": "Del", "danger": True, "command": self.ed_delete_clip},
+        ]
+        self.popup.show(e.x_root, e.y_root, items)
+
+    def ed_clip_sound(self, row, i):
+        self._ed_push(None)
+        editor_engine.track(self.ed, row)[i]["muted"] = False
+        self._ed_changed()
+        self.show_toast("Its sound is back on. Delete the separated sound clip if you don't need it.", 4000)
+
+    def ed_copy_to_track(self, row, i):
+        E = editor_engine
+        if (row[0] == "v" and len(self.ed["vtracks"]) >= 5) or (row[0] == "a" and len(self.ed["audio"]) >= 6):
+            self.show_toast("There are already as many tracks as the editor allows")
+            return
+        self._ed_push(None)
+        c = dict(E.track(self.ed, row)[i])
+        key = E.add_video_track(self.ed) if row[0] == "v" else E.add_audio_track(self.ed)
+        if row == "v" and "path" not in c:
+            c.update(path=self.ed_info["path"], name=os.path.basename(self.ed_info["path"]),
+                     src_dur=self.ed_info["duration"])
+        E.track(self.ed, key).append(c)
+        self.ed_sel = (key, 0)
+        self._ed_timeline_resized()
+        self._ed_changed()
+        self.show_toast(f"Copied to {self._ed_track_name(key)}")
+
+    # ---- subtitles
+    LANGS = {"en": "English", "eng": "English", "hi": "Hindi", "hin": "Hindi", "es": "Spanish", "spa": "Spanish",
+             "fr": "French", "fre": "French", "fra": "French", "de": "German", "ger": "German", "deu": "German",
+             "pt": "Portuguese", "por": "Portuguese", "ja": "Japanese", "jpn": "Japanese", "ko": "Korean",
+             "kor": "Korean", "ar": "Arabic", "ara": "Arabic", "ru": "Russian", "rus": "Russian"}
+
+    def _sub_label(self, st):
+        lang = self.LANGS.get((st.get("lang") or "").lower(), st.get("lang") or "")
+        return st.get("title") or (f"{lang} subtitles in the video" if lang else "Subtitles in the video")
+
+    def _ed_sync_subs(self):
+        e, info = self.ed, self.ed_info
+        sub = e.get("subs")
+        on = info["has_video"]
+        if not on:
+            self.ed_sub_status.configure(text="This file has no picture, so it can't show subtitles.",
+                                         text_color=MUTED)
+        elif sub:
+            self.ed_sub_status.configure(text=f"{shorten(sub['name'], 34)}   ·   {len(sub['cues'])} lines",
+                                         text_color=TEXT2)
+        else:
+            self.ed_sub_status.configure(text="No subtitles yet. Add an .srt, .vtt or .ass file.", text_color=MUTED)
+        self.ed_sub_add.configure(state="normal" if on else "disabled")
+        if on and info.get("subs"):
+            self.ed_sub_video.grid()
+        else:
+            self.ed_sub_video.grid_remove()
+        if sub:
+            self.ed_sub_remove.grid()
+        else:
+            self.ed_sub_remove.grid_remove()
+        self.ed_sub_mode.set(sub.get("mode", editor_engine.SUB_MODES[0]) if sub else "")
+        self.ed_sub_mode.configure(state="normal" if sub else "disabled")
+        burn = bool(sub) and (sub.get("mode") == editor_engine.SUB_MODES[0] or e["format"] == "GIF")
+        self.ed_sub_size.set(sub.get("size", "Medium") if sub else "")
+        self.ed_sub_size.configure(state="normal" if burn else "disabled")
+
+    def _ed_sub_set(self, key, value):
+        if not self.ed or self.ed_syncing or not self.ed.get("subs"):
+            return
+        self._ed_push(None)
+        self.ed["subs"][key] = value
+        self._ed_sync_subs()
+        self._ed_changed()
+
+    def ed_add_subs(self):
+        if not self.ed or not self.ed_info["has_video"]:
+            return
+        path = filedialog.askopenfilename(
+            title="Add subtitles", initialdir=os.path.dirname(self.ed_info["path"]),
+            filetypes=[("Subtitle files", "*.srt *.vtt *.ass *.ssa"), ("All files", "*.*")])
+        if path:
+            self._ed_read_sub_file(os.path.normpath(path))
+
+    def _ed_read_sub_file(self, path):
+        tok = self.ed_token
+
+        def work():
+            try:
+                cues = editor_engine.read_subtitles(path)
+            except ValueError as e:
+                self.events.put(("ed_audio_error", tok, str(e)))
+                return
+            self.events.put(("ed_subs", tok, cues, os.path.basename(path), "", None, True))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def ed_use_video_subs(self):
+        streams = (self.ed_info or {}).get("subs") or []
+        if not streams:
+            return
+        if len(streams) == 1:
+            self._ed_load_video_subs(streams[0])
+            return
+        b = self.ed_sub_video
+        self.popup.show(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height(), [
+            {"label": self._sub_label(st), "icon": "cc", "command": lambda st=st: self._ed_load_video_subs(st)}
+            for st in streams])
+
+    def _ed_load_video_subs(self, st, auto=False):
+        tok, path = self.ed_token, self.ed_info["path"]
+        label = self._sub_label(st)
+
+        def work():
+            try:
+                cues = editor_engine.read_subtitles(path, st["index"])
+            except ValueError as e:
+                if not auto:
+                    self.events.put(("ed_audio_error", tok, str(e)))
+                return
+            # subtitles that were already in the video stay a track, as they were; ones you add get burned in
+            self.events.put(("ed_subs", tok, cues, label, st.get("lang") or "",
+                             editor_engine.SUB_MODES[1] if auto else None, not auto))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _ed_subs_added(self, cues, name, lang, mode, undoable):
+        if undoable:
+            self._ed_push(None)
+        old = self.ed.get("subs") or {}
+        self.ed["subs"] = {"name": name, "cues": cues, "lang": lang, "offset": 0.0,
+                           "mode": mode or old.get("mode") or editor_engine.SUB_MODES[0],
+                           "size": old.get("size") or "Medium"}
+        self._ed_sync_controls()
+        self._ed_timeline_resized()
+        if undoable:
+            self.show_toast(f"Subtitles added: {len(cues)} lines. They follow your cuts and moves.", 4000)
+
+    def ed_remove_subs(self):
+        if not self.ed or not self.ed.get("subs"):
+            return
+        self._ed_push(None)
+        self.ed["subs"] = None
+        self._ed_sync_controls()
+        self._ed_timeline_resized()
+        self.show_toast("Subtitles removed. Ctrl+Z brings them back.")
+
+    # ---- the selected clip's own sound
+    def _ed_sound_clip(self):
+        """The selected clip if it has sound of its own, else None."""
+        sel = self.ed_sel
+        E = editor_engine
+        if not self.ed or not sel or sel[0] in ("t", "s") or sel[1] >= len(E.track(self.ed, sel[0])):
+            return None
+        c = E.track(self.ed, sel[0])[sel[1]]
+        return c if sel[0][0] == "a" or E.clip_has_sound(self.ed_info, c) else None
+
+    def _ed_sync_clip(self):
+        c = self._ed_sound_clip()
+        card = self.ed_clip_card
+        if c is None:
+            card.pack_forget()
+            return
+        if not card.winfo_ismapped():
+            card.pack(fill="x", pady=(0, 12), padx=(0, 6), before=self.ed_text_card)
+        sel = self.ed_sel
+        name = c.get("name") or os.path.basename(c.get("path") or self.ed_info["path"])
+        self.ed_clip_name.configure(text=f"{self._ed_track_name(sel[0])}  ·  {shorten(name, 30)}")
+        self.ed_syncing = True
+        try:
+            for key, v in (("clip_vol", c.get("vol", 1.0) * 100), ("clip_fin", c.get("fin", 0.0)),
+                           ("clip_fout", c.get("fout", 0.0))):
+                sl, label, fmt = self.ed_sliders[key]
+                sl.set(v)
+                label.configure(text=fmt(v))
+        finally:
+            self.ed_syncing = False
+
+    # ---- picture in picture
+    def ed_set_pip(self, row, i, pip):
+        self._ed_push(None)
+        c = editor_engine.track(self.ed, row)[i]
+        if pip:
+            c["pip"] = pip
+        else:
+            c.pop("pip", None)
+        self.ed_sel = (row, i)
+        self._ed_seek(self.ed_t)
+        self._ed_changed()
+        if pip:
+            self.show_toast("Picture in picture: drag it on the picture to move it, scroll on it to resize", 4000)
+
+    def _ed_pip_frame(self, path, t):
+        """A frame for a picture-in-picture clip, fetched in the background the first time."""
+        cache = self.__dict__.setdefault("_pip_frames", {})
+        key = (path, round(t, 1))
+        if key in cache:
+            return cache[key]
+        cache[key] = None
+        if len(cache) > 40:
+            for old in list(cache)[:10]:
+                cache.pop(old, None)
+        tok = self.ed_token
+
+        def work():
+            img = editor_engine.grab_frame(path, key[1], height=360)
+            self.events.put(("ed_pip", tok, key, img))
+
+        self.thumb_pool.submit(work)
+        return None
+
+    def _ed_draw_pips(self, cv, x0, y0, w, h):
+        """Picture-in-picture clips over the paused picture (playback gets them from ffmpeg)."""
+        self.ed_pip_area = (x0, y0, w, h)
+        self.ed_pip_photos = []
+        if not self.ed or not self.ed_info["has_video"]:
+            return
+        E = editor_engine
+        for k, i, path, t in E.pips_at(self.ed_info, self.ed, self.ed_t):
+            c = E.track(self.ed, k)[i]
+            img = self._ed_pip_frame(path, t)
+            pip = c["pip"]
+            bw, bh = w * pip["scale"], h * pip["scale"]
+            if img is not None:
+                s = min(bw / img.width, bh / img.height)
+                pw, ph = max(2, int(img.width * s)), max(2, int(img.height * s))
+            else:
+                pw, ph = int(bw), int(bh)
+            cx = min(max(x0 + w * pip["x"], x0 + pw / 2), x0 + w - pw / 2)
+            cy = min(max(y0 + h * pip["y"], y0 + ph / 2), y0 + h - ph / 2)
+            tag = ("pip", f"pip:{k}:{i}")
+            if img is not None:
+                ph_img = ImageTk.PhotoImage(img.resize((pw, ph), Image.BILINEAR))
+                self.ed_pip_photos.append(ph_img)
+                cv.create_image(cx, cy, image=ph_img, tags=tag)
+            else:
+                cv.create_rectangle(cx - pw / 2, cy - ph / 2, cx + pw / 2, cy + ph / 2, fill="#22262E", outline="",
+                                    tags=tag)
+            if self.ed_sel == (k, i):
+                cv.create_rectangle(cx - pw / 2 - 2, cy - ph / 2 - 2, cx + pw / 2 + 2, cy + ph / 2 + 2,
+                                    outline=self._ed_color(ACCENT), width=2, tags=tag)
+
+    def _ed_pip_hit(self, e):
+        for it in reversed(self.ed_canvas.find_overlapping(e.x - 1, e.y - 1, e.x + 1, e.y + 1)):
+            for t in self.ed_canvas.gettags(it):
+                if t.startswith("pip:"):
+                    _, k, i = t.split(":")
+                    return k, int(i)
+        return None
+
+    def _ed_preview_wheel(self, e):
+        hit = self._ed_pip_hit(e) if self.ed and not self.ed_playing else None
+        if not hit:
+            return
+        c = editor_engine.track(self.ed, hit[0])[hit[1]]
+        self._ed_push(f"pip-size-{hit}")
+        c["pip"]["scale"] = round(min(max(c["pip"]["scale"] * (1.1 if e.delta > 0 else 1 / 1.1), 0.1), 0.95), 3)
+        self.ed_sel = hit
+        self._ed_draw_preview()
+        self._ed_update_info()
+
+    # ---- transitions
+    def ed_transition_menu(self, q, x_root, y_root):
+        """Choose the transition at the cut before main-track clip q."""
+        if self.ed_playing:
+            self._ed_stop_playback(show_frame=False)
+        E = editor_engine
+        cur = self.ed["clips"][q].get("tin") or {}
+        kind, dur = cur.get("type"), float(cur.get("dur", 1.0))
+        tick = "✓"
+        items = [{"label": "No transition", "icon": "close", "hint": tick if not kind else "",
+                  "command": lambda: self._ed_set_transition(q, None, dur)}, None]
+        for name in E.TRANSITIONS:
+            items.append({"label": name, "icon": "transition", "hint": tick if kind == name else "",
+                          "command": lambda n=name: self._ed_set_transition(q, n, dur)})
+        items.append(None)
+        for d in E.TRANSITION_LENGTHS:
+            items.append({"label": f"Length {d:g} s", "hint": tick if kind and abs(dur - d) < 0.01 else "",
+                          "enabled": bool(kind), "command": lambda d=d: self._ed_set_transition(q, kind, d)})
+        items += [None, {"label": "Use on every cut", "icon": "copy", "enabled": bool(kind),
+                         "hint": f"{len(E.cuts(self.ed))} cuts",
+                         "command": lambda: self._ed_set_transition(q, kind, dur, everywhere=True)}]
+        self.popup.show(x_root, y_root, items)
+
+    def _ed_set_transition(self, q, kind, dur, everywhere=False):
+        E = editor_engine
+        self._ed_push(None)
+        targets = [k for _, k in E.cuts(self.ed)] if everywhere else [q]
+        for k in targets:
+            if kind:
+                self.ed["clips"][k]["tin"] = {"type": kind, "dur": dur}
+            else:
+                self.ed["clips"][k].pop("tin", None)
+        self._ed_changed()
+        if kind:
+            got = E.cut_transitions(self.ed).get(id(self.ed["clips"][q]))
+            short = got and got[1] < dur - 0.01
+            self.show_toast(f"{kind} added{' on every cut' if everywhere else ''}"
+                            + (f", shortened to {got[1]:g} s to fit the clips" if short else "")
+                            + ". Press Play to see it.", 4000)
+
+    # ---- text on the picture
+    def _ed_text_sel(self):
+        """(index, item) of the selected text, or (None, None)."""
+        sel = self.ed_sel
+        if self.ed and sel and sel[0] == "t" and sel[1] < len(editor_engine.track(self.ed, "t")):
+            return sel[1], self.ed["texts"][sel[1]]
+        return None, None
+
+    def _ed_sync_text(self):
+        if not self.ed:
+            return
+        i, item = self._ed_text_sel()
+        on = self.ed_info["has_video"]
+        self.ed_text_add.configure(state="normal" if on else "disabled")
+        state = "normal" if item else "disabled"
+        for w in (self.ed_text_size, self.ed_text_style, self.ed_text_pos, self.ed_text_fade_cb):
+            w.configure(state=state)
+        n = len(self.ed.get("texts") or [])
+        if not on:
+            self.ed_text_status.configure(text="Songs have no picture for text.")
+        elif item:
+            self.ed_text_status.configure(text=f"Text {i + 1} of {n}")
+        else:
+            self.ed_text_status.configure(text=f"{n} on the timeline" if n else "")
+        box = self.ed_text_box
+        box.configure(state="normal")
+        if item:
+            if self.focus_get() is not box._textbox and box.get("1.0", "end-1c") != item["text"]:
+                box.delete("1.0", "end")
+                box.insert("1.0", item["text"])
+        else:
+            box.delete("1.0", "end")
+            box.configure(state="disabled")
+        self.ed_text_size.set(item["size"] if item else "")
+        self.ed_text_style.set(item["style"] if item else "")
+        y = item["y"] if item else None
+        self.ed_text_pos.set("" if y is None else "Top" if y <= 0.2 else "Bottom" if y >= 0.8 else
+                             "Middle" if abs(y - 0.5) < 0.05 else "")
+        self.ed_text_fade.set(item.get("fade", True) if item else True)
+        for col, b in self.ed_text_swatches.items():
+            chosen = bool(item) and item["color"].upper() == col.upper()
+            b.configure(border_color=ACCENT if chosen else BORDER_STRONG, border_width=3 if chosen else 2,
+                        state=state)
+        self.ed_text_hint.configure(
+            text="Type above, then drag the text on the picture to place it. Drag its ends on the timeline "
+                 "to choose how long it shows." if item else
+            "Click text on the timeline to change it." if n else "")
+
+    def ed_add_text(self):
+        if not self.ed or not self.ed_info["has_video"]:
+            return
+        E = editor_engine
+        self._ed_push(None)
+        at = self.ed_t if self.ed_t < max(E.timeline_end(self.ed) - 0.5, 0.0) else 0.0
+        texts = E.track(self.ed, "t")
+        texts.append(E.new_text(at))
+        i = E.place(self.ed, len(texts) - 1, "t")
+        self.ed_sel = ("t", i)
+        self.ed_t = texts[i]["at"] + 0.01
+        self._ed_seek(self.ed_t)
+        self._ed_timeline_resized()
+        self._ed_changed()
+        self._ed_sync_text()
+        self.ed_focus_text(select=True)
+
+    def ed_focus_text(self, select=False):
+        box = self.ed_text_box
+        try:
+            self.ed_tools._parent_canvas.yview_moveto(0)
+        except (AttributeError, tk.TclError):
+            pass
+        box.focus_set()
+        if select:
+            box.tag_add("sel", "1.0", "end-1c")
+        box.mark_set("insert", "end-1c")
+
+    def ed_duplicate_text(self, i):
+        E = editor_engine
+        self._ed_push(None)
+        src = self.ed["texts"][i]
+        new = dict(src, at=round(E.clip_end(self.ed, src, "t"), 3))
+        self.ed["texts"].append(new)
+        self.ed_sel = ("t", E.place(self.ed, len(self.ed["texts"]) - 1, "t"))
+        self._ed_changed()
+        self._ed_sync_text()
+
+    def _ed_text_typed(self):
+        i, item = self._ed_text_sel()
+        if item is None:
+            return
+        text = self.ed_text_box.get("1.0", "end-1c")
+        if text != item["text"]:
+            self._ed_push(f"text-{i}")
+            self.ed["texts"][i]["text"] = text
+            self._ed_changed()
+            self._ed_sync_text()
+
+    def _ed_text_set(self, key, value):
+        i, item = self._ed_text_sel()
+        if item is None or self.ed_syncing:
+            return
+        self._ed_push(None)
+        self.ed["texts"][i][key] = value
+        self._ed_changed()
+        self._ed_sync_text()
+
+    def _ed_text_place(self, where):
+        i, item = self._ed_text_sel()
+        if item is None:
+            return
+        self._ed_push(None)
+        item["x"], item["y"] = 0.5, {"Top": 0.12, "Middle": 0.5, "Bottom": 0.88}[where]
+        self._ed_changed()
+        self._ed_sync_text()
+
+    def _ed_draw_texts(self, cv, x0, y0, w, h):
+        """Text items showing at the playhead, drawn the way the export shows them."""
+        if not self.ed or self.ed["format"] == "MP3":
+            return
+        self.ed_text_area = (x0, y0, w, h)
+        E, T = editor_engine, self.ed_t
+        sel_i, _ = self._ed_text_sel()
+        for i, c in enumerate(self.ed.get("texts") or []):
+            if not (c["at"] <= T < E.clip_end(self.ed, c, "t")) or not c["text"].strip():
+                continue
+            px = E.text_px(c, h)
+            font = ("Segoe UI", -px, "bold")
+            x, y = x0 + w * c["x"], y0 + h * c["y"]
+            tag = ("txt", f"txt:{i}")
+            item = cv.create_text(x, y, text=c["text"], font=font, fill=c["color"], justify="center", tags=tag)
+            bx = cv.bbox(item)
+            # keep it inside the picture, like the export does
+            dx = max(x0 - bx[0], 0) + min(x0 + w - bx[2], 0)
+            dy = max(y0 - bx[1], 0) + min(y0 + h - bx[3], 0)
+            if dx or dy:
+                cv.move(item, dx, dy)
+                x, y = x + dx, y + dy
+                bx = cv.bbox(item)
+            style = c.get("style", "Outline")
+            if style == "Box":
+                pad = max(2, round(px * 0.3))
+                r = cv.create_rectangle(bx[0] - pad, bx[1] - pad // 2, bx[2] + pad, bx[3] + pad // 2, fill="#000000",
+                                        outline="", stipple="gray75", tags=tag)
+                cv.tag_lower(r, item)
+            elif style in ("Outline", "Shadow"):
+                o = max(1, round(px / 14)) if style == "Outline" else max(1, round(px / 16))
+                offs = ([(-o, -o), (0, -o), (o, -o), (-o, 0), (o, 0), (-o, o), (0, o), (o, o)] if style == "Outline"
+                        else [(o, o)])
+                for ox, oy in offs:
+                    back = cv.create_text(x + ox, y + oy, text=c["text"], font=font, fill="#000000",
+                                          justify="center", tags=tag)
+                    cv.tag_lower(back, item)
+            if i == sel_i and not self.ed_playing:
+                cv.create_rectangle(bx[0] - 6, bx[1] - 4, bx[2] + 6, bx[3] + 4, outline=self._ed_color(ACCENT),
+                                    width=2, dash=(5, 3), tags=tag)
+
+    def _ed_text_hit(self, e):
+        for it in reversed(self.ed_canvas.find_overlapping(e.x - 2, e.y - 2, e.x + 2, e.y + 2)):
+            for t in self.ed_canvas.gettags(it):
+                if t.startswith("txt:"):
+                    return int(t[4:])
+        return None
+
+    # ---- clip actions
+    def ed_split(self):
+        if not self.ed:
+            return
+        E = editor_engine
+        self._ed_push(None)
+        done = None
+        sel = self.ed_sel
+        if sel and sel[1] < len(E.track(self.ed, sel[0])):
+            c = E.track(self.ed, sel[0])[sel[1]]
+            if c["at"] < self.ed_t < E.clip_end(self.ed, c, sel[0]):
+                done = E.split_at(self.ed, self.ed_t, sel[0], sel[1])
+        for k in E.track_keys(self.ed):
+            if done is None and (not sel or k == "v" or sel[0] == k):
+                done = E.split_at(self.ed, self.ed_t, k)
+        if done is None:
+            self.ed_undo.pop()
+            self.show_toast("Move the playhead onto a clip, away from its edges, then click Split")
+            return
+        self.ed_sel = None
+        self._ed_changed()
+
+    def ed_delete_clip(self):
+        if not self.ed:
+            return
+        sel = self.ed_sel
+        if not sel or sel[1] >= len(editor_engine.track(self.ed, sel[0])):
+            self.show_toast("Click a clip on the timeline to select it, then press Delete")
+            return
+        self._ed_push(None)
+        editor_engine.delete_clip(self.ed, sel[1], sel[0])
+        self.ed_sel = None
+        self._ed_seek(self.ed_t)
+        self._ed_changed()
+
+    def ed_close_gaps(self):
+        if not self.ed:
+            return
+        t = self.ed_sel[0] if self.ed_sel else "v"
+        self._ed_push(None)
+        editor_engine.close_gaps(self.ed, t)
+        self.ed_sel = None
+        self._ed_seek(self.ed_t)
+        self._ed_changed()
+        self.show_toast(f"Gaps closed on {self._ed_track_name(t)}")
+
+    def ed_toggle_video_sound(self):
+        if not self.ed or not self.ed_info["has_audio"]:
+            return
+        self._ed_push(None)
+        self.ed["mute"] = not self.ed["mute"]
+        self._ed_sync_controls()
+        self.show_toast("Video 1 sound muted" if self.ed["mute"] else "Video 1 sound on")
+
+    def ed_separate_audio(self, which=None):
+        """Put the sound of video clips (all of them, or the ones given) on audio tracks."""
+        if not self.ed:
+            return
+        E = editor_engine
+        self._ed_push(None)
+        made, keys = E.separate_audio(self.ed, self.ed_info, which)
+        if not made:
+            self.ed_undo.pop()
+            self.show_toast("There's no sound left to separate" if which is None
+                            else "This clip has no sound to separate")
+            return
+        for k in keys:
+            for c in E.track(self.ed, k):
+                path = c["path"]
+                if c.get("video_sound") and path not in self.ed_waves:
+                    self.ed_waves[path] = []
+                    tok = self.ed_token
+
+                    def work(p=path):
+                        self.ed_waves[p] = E.waveform(p)
+                        self.events.put(("ed_refresh", tok))
+
+                    threading.Thread(target=work, daemon=True).start()
+        self.ed_sel = None
+        self._ed_sync_controls()
+        self._ed_timeline_resized()
+        names = " and ".join(self._ed_track_name(k) for k in keys)
+        self.show_toast(f"Sound separated onto {names}. Move, trim or delete it on its own.", 4500)
+
+    def ed_new_track(self, kind="audio"):
+        if not self.ed:
+            return
+        E = editor_engine
+        if kind == "video" and len(self.ed["vtracks"]) >= 5:
+            self.show_toast("Up to 6 video tracks")
+            return
+        if kind == "audio" and len(self.ed["audio"]) >= 6:
+            self.show_toast("Up to 6 audio tracks")
+            return
+        self._ed_push(None)
+        key = E.add_video_track(self.ed) if kind == "video" else E.add_audio_track(self.ed)
+        self._ed_timeline_resized()
+        if kind == "video":
+            self.show_toast(f"Added {self._ed_track_name(key)}. Its clips play on top of the tracks below.")
+
+    def ed_remove_track(self, key):
+        E = editor_engine
+        name = self._ed_track_name(key)
+        had = len(E.track(self.ed, key))
+        self._ed_push(None)
+        if not E.remove_track(self.ed, key):
+            self.ed_undo.pop()
+            return
+        self.ed_sel = None
+        self._ed_seek(min(self.ed_t, E.timeline_end(self.ed)))
+        self._ed_timeline_resized()
+        self.show_toast(f"Removed {name}" + (" and its clips. Ctrl+Z brings it back." if had else ""), 4000)
+
+    def ed_add_video(self, key="v"):
+        if not self.ed:
+            return
+        path = filedialog.askopenfilename(
+            title="Add a video", filetypes=[("Video files", "*.mp4 *.mkv *.webm *.mov *.avi *.m4v"),
+                                            ("All files", "*.*")])
+        if path:
+            self._ed_add_video_path(os.path.normpath(path), self.ed_t, key)
+
+    def _ed_drop_new_track(self, path):
+        if len(self.ed["vtracks"]) >= 5:
+            self.show_toast("Up to 6 video tracks")
+            return
+        self._ed_push(None)
+        key = editor_engine.add_video_track(self.ed)
+        self._ed_timeline_resized()
+        self._ed_add_video_path(path, self.ed_t, key)
+
+    def _ed_add_video_path(self, path, at, key):
+        tok = self.ed_token
+
+        def work():
+            try:
+                info = editor_engine.probe(path)
+                if not info["has_video"]:
+                    raise ValueError("That file has no picture. Add it on an audio track instead.")
+            except Exception as e:  # noqa: BLE001
+                self.events.put(("ed_audio_error", tok, clean_err(e)))
+                return
+            self.events.put(("ed_video", tok, path, info, at, key))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _ed_video_added(self, path, finfo, at, key="v"):
+        E = editor_engine
+        self._ed_push(None)
+        if key not in E.video_keys(self.ed):
+            key = "v"
+        E.track(self.ed, key).append(E.video_clip_from(path, finfo, at))
+        i = E.place(self.ed, len(E.track(self.ed, key)) - 1, key)
+        self.ed_sel = (key, i)
+        if path != self.ed_info["path"] and path not in self.ed_xtiles:
+            self.ed_xtiles[path] = {"tiles": {}, "n": 16, "dur": finfo["duration"]}
+            self._ed_make_tiles(path, finfo["duration"], 16)
+        self._ed_seek(self.ed_t)
+        self._ed_changed()
+        self.show_toast(f"Added {shorten(os.path.basename(path), 40)} to {self._ed_track_name(key)}")
+
+    def ed_add_audio(self, key="a0"):
+        if not self.ed:
+            return
+        path = filedialog.askopenfilename(
+            title="Add music or another sound",
+            filetypes=[("Sound and video files", "*.mp3 *.m4a *.aac *.wav *.flac *.opus *.ogg *.wma *.mp4 *.mkv "
+                                                 "*.webm *.mov"), ("All files", "*.*")])
+        if path:
+            self._ed_add_audio_path(os.path.normpath(path), self.ed_t, key)
+
+    def _ed_add_audio_path(self, path, at, key):
+        tok = self.ed_token
+
+        def work():
+            try:
+                info = editor_engine.probe(path)
+                if not info["has_audio"]:
+                    raise ValueError("That file has no sound.")
+            except Exception as e:  # noqa: BLE001
+                self.events.put(("ed_audio_error", tok, clean_err(e)))
+                return
+            self.events.put(("ed_audio", tok, path, info["duration"], at, key))
+            if not self.ed_waves.get(path):
+                self.ed_waves[path] = editor_engine.waveform(path)
+                self.events.put(("ed_refresh", tok))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _ed_audio_added(self, path, dur, at, key="a0"):
+        self._ed_push(None)
+        if int(key[1:]) >= len(self.ed["audio"]):
+            key = "a0"
+        editor_engine.track(self.ed, key).append({"path": path, "name": os.path.basename(path), "a": 0.0,
+                                                  "b": round(dur, 3), "at": round(at, 3), "src_dur": dur})
+        i = editor_engine.place(self.ed, len(editor_engine.track(self.ed, key)) - 1, key)
+        self.ed_sel = (key, i)
+        self._ed_changed()
+        self.show_toast(f"Added {shorten(os.path.basename(path), 40)} to {self._ed_track_name(key)}")
+
+    # ---- edits
+    def _ed_push(self, key):
+        import copy
+        import time
+        last_key, when = self.ed_last_push
+        now = time.monotonic()
+        if key and key == last_key and now - when < 1.2:
+            self.ed_last_push = (key, now)
+            return
+        self.ed_last_push = (key, now)
+        if self.ed_playing:
+            self._ed_stop_playback(show_frame=False)
+        self.ed_undo.append(copy.deepcopy(self.ed))
+        del self.ed_undo[:-100]
+        self.ed_redo = []
+
+    def ed_undo_last(self):
+        if not self.ed:
+            return
+        if not self.ed_undo:
+            self.show_toast("Nothing to undo")
+            return
+        self.ed_redo.append(self.ed)
+        self.ed = self.ed_undo.pop()
+        self._ed_after_history()
+
+    def ed_redo_last(self):
+        if not self.ed:
+            return
+        if not self.ed_redo:
+            self.show_toast("Nothing to redo")
+            return
+        if self.ed_playing:
+            self._ed_stop_playback(show_frame=False)
+        self.ed_undo.append(self.ed)
+        self.ed = self.ed_redo.pop()
+        self._ed_after_history()
+
+    def _ed_after_history(self):
+        self.ed_last_push = (None, 0.0)
+        if self.ed_sel and self.ed_sel[1] >= len(editor_engine.track(self.ed, self.ed_sel[0])):
+            self.ed_sel = None
+        self.ed_t = min(self.ed_t, editor_engine.timeline_end(self.ed))
+        self._ed_sync_controls()
+        self._ed_seek(self.ed_t)
+
+    def ed_rotate(self):
+        if self.ed and self.ed_info["has_video"]:
+            self._ed_push(None)
+            self.ed["rotate"] = (self.ed["rotate"] + 90) % 360
+            self.ed["cx"] = self.ed["cy"] = 0.5
+            self._ed_changed()
+
+    def ed_flip(self):
+        if self.ed and self.ed_info["has_video"]:
+            self._ed_push(None)
+            self.ed["mirror"] = not self.ed["mirror"]
+            self._ed_changed()
+
+    def ed_reset_look(self):
+        if self.ed:
+            self._ed_push(None)
+            self.ed.update(brightness=0, contrast=0, saturation=0)
+            self._ed_sync_controls()
+
+    def _ed_set_aspect(self, value):
+        if self.ed and not self.ed_syncing:
+            self._ed_push(None)
+            self.ed["aspect"] = value
+            self.ed["cx"] = self.ed["cy"] = 0.5
+            self._ed_changed()
+
+    def _ed_slider(self, key, v, label, fmt):
+        if not self.ed or self.ed_syncing:
+            return
+        if key == "sub_offset" and not self.ed.get("subs"):
+            return
+        if key.startswith("clip_"):
+            c = self._ed_sound_clip()
+            if c is None:
+                return
+            self._ed_push(f"{key}-{self.ed_sel}")
+            c[key[5:]] = round(v) / 100 if key == "clip_vol" else round(v, 1)
+            label.configure(text=fmt(v))
+            self._ed_changed()
+            return
+        self._ed_push(key)
+        if key == "speed":
+            editor_engine.set_speed(self.ed, round(v * 4) / 4)
+            self.ed_t = min(self.ed_t, editor_engine.timeline_end(self.ed))
+        elif key in ("volume", "music_volume"):
+            self.ed[key] = round(v) / 100
+        elif key == "sub_offset":
+            self.ed["subs"]["offset"] = round(v, 1)
+        else:
+            self.ed[key] = int(round(v))
+        label.configure(text=fmt(v))
+        self._ed_changed(redraw_timeline=key in ("speed", "sub_offset"))
+
+    def _ed_check(self, key, var):
+        if self.ed and not self.ed_syncing:
+            self._ed_push(None)
+            self.ed[key] = bool(var.get())
+            self._ed_changed()
+
+    def _ed_set_format(self, value):
+        if self.ed and not self.ed_syncing:
+            self._ed_push(None)
+            self.ed["format"] = value
+            self.ed["quality"] = editor_engine.QUALITY[value][0 if value != "GIF" else 1]
+            self._ed_sync_controls()
+
+    def ed_presets_menu(self):
+        if not self.ed:
+            return
+        has_v = self.ed_info["has_video"]
+        b = self.ed_preset_btn
+        items = [
+            {"label": "Shorts / Reels / TikTok", "icon": "video", "hint": "9:16, 1080p", "enabled": has_v,
+             "command": lambda: self.ed_apply_preset("9:16", "MP4", "1080p")},
+            {"label": "Square post", "icon": "video", "hint": "1:1, 1080p", "enabled": has_v,
+             "command": lambda: self.ed_apply_preset("1:1", "MP4", "1080p")},
+            {"label": "Widescreen", "icon": "video", "hint": "16:9, 1080p", "enabled": has_v,
+             "command": lambda: self.ed_apply_preset("16:9", "MP4", "1080p")},
+            None,
+            {"label": "Small file to share", "icon": "download", "hint": "MP4 under 25 MB", "enabled": has_v,
+             "command": lambda: self.ed_apply_preset(None, "MP4", "Under 25 MB")},
+            {"label": "Tiny file", "icon": "download", "hint": "MP4 under 10 MB", "enabled": has_v,
+             "command": lambda: self.ed_apply_preset(None, "MP4", "Under 10 MB")},
+            {"label": "Sound only", "icon": "music", "hint": "MP3 192 kbps",
+             "command": lambda: self.ed_apply_preset(None, "MP3", "192 kbps")},
+        ]
+        self.popup.show(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height() + 4, items)
+
+    def ed_apply_preset(self, aspect, fmt, quality):
+        self._ed_push(None)
+        if aspect and self.ed_info["has_video"]:
+            self.ed["aspect"] = aspect
+            self.ed["cx"] = self.ed["cy"] = 0.5
+        self.ed["format"], self.ed["quality"] = fmt, quality
+        self._ed_sync_controls()
+        L = editor_engine.output_duration(self.ed)
+        note = ""
+        if aspect == "9:16" and L > 180:
+            note = f". It's {fmt_clock(L, False)} long: Shorts and Reels allow up to 3 minutes, so trim it"
+        elif aspect:
+            note = ". Drag the picture to choose what stays in the frame"
+        self.show_toast(f"Set to {aspect + ', ' if aspect else ''}{fmt}, {quality}{note}", 5000)
+
+    def _ed_set_quality(self, value):
+        if self.ed and not self.ed_syncing:
+            self._ed_push(None)
+            self.ed["quality"] = value
+            self._ed_update_info()
+
+    def _ed_changed(self, redraw_timeline=True):
+        self._ed_update_info()
+        self._ed_draw_preview()
+        if redraw_timeline:
+            self._ed_draw_timeline()
+
+    def _ed_sync_controls(self):
+        """Set every control from the edit (after opening a file or Undo)."""
+        e, info = self.ed, self.ed_info
+        self.ed_syncing = True
+        try:
+            self.ed_aspect.set(e["aspect"])
+            for w in (self.ed_aspect, self.ed_rot_btn, self.ed_flip_btn):
+                w.configure(state="normal" if info["has_video"] else "disabled")
+            for key, (s, label, fmt) in self.ed_sliders.items():
+                if key.startswith("clip_"):
+                    continue
+                v = {"speed": e["speed"], "volume": e["volume"] * 100, "music_volume": e["music_volume"] * 100,
+                     "sub_offset": (e.get("subs") or {}).get("offset", 0.0)}.get(key, e.get(key, 0))
+                s.set(v)
+                label.configure(text=fmt(v))
+                look = key in ("brightness", "contrast", "saturation")
+                off = (look and not info["has_video"]) or (key == "sub_offset" and not e.get("subs"))
+                s.configure(state="disabled" if off else "normal")
+            for key, var in self.ed_checks.items():
+                var.set(e.get(key, False))
+            self.ed_sep_btn.configure(state="normal" if info["has_video"] and info["has_audio"] else "disabled")
+            self._ed_sync_subs()
+            self._ed_sync_text()
+            self._ed_sync_clip()
+            self.ed_format.set(e["format"])
+            self.ed_quality.configure(values=editor_engine.QUALITY[e["format"]])
+            self.ed_quality_var.set(e["quality"])
+        finally:
+            self.ed_syncing = False
+        self._ed_changed()
+
+    def _ed_update_info(self):
+        e, info = self.ed, self.ed_info
+        if not e:
+            return
+        E = editor_engine
+        L = E.timeline_end(e)
+        self.ed_cues = E.timed_cues(info, e) if info["has_video"] else []
+        sub = e.get("subs")
+        if sub and info["has_video"]:
+            mode = sub.get("mode")
+            self.ed_sub_hint.configure(text=(
+                "MP3 has no picture, so subtitles are left out." if e["format"] == "MP3" else
+                "GIFs can't hold a subtitle track, so they're burned in." if e["format"] == "GIF"
+                and mode != E.SUB_MODES[0] else
+                "Always shown, in any player or app." if mode == E.SUB_MODES[0] else
+                "Viewers can turn them on or off in their player.")
+                + " Lines follow your cuts and moves.")
+        else:
+            self.ed_sub_hint.configure(text="")
+        self.ed_time.configure(text=f"{fmt_clock(self.ed_t)} / {fmt_clock(L)}")
+        nv, na = len(e["clips"]), len(E.all_sound_clips(e))
+        parts = [f"{nv} video clip{'s' if nv != 1 else ''}"] + ([f"{na} audio clip{'s' if na != 1 else ''}"] if na else [])
+        if self.ed_in_gap and L:
+            parts.append("gap: black")
+        self.ed_keep.configure(text="   ·   ".join(parts))
+        key = (self.ed_sel, len(e.get("texts") or []), id(e))
+        if key != getattr(self, "ed_text_key", None):  # the selection changed: show it in the Text card
+            self.ed_text_key = key
+            self._ed_sync_text()
+            self._ed_sync_clip()
+        sel = self.ed_sel
+        if sel and sel[1] < len(E.track(e, sel[0])):
+            c = E.track(e, sel[0])[sel[1]]
+            kind = f"{self._ed_track_name(sel[0])}, clip"
+            self.ed_cuts.configure(text=f"{kind} {sel[1] + 1} selected   ·   "
+                                        f"{fmt_clock(E.clip_len(e, c, sel[0]))} long")
+        else:
+            self.ed_cuts.configure(text="")
+        out = editor_engine.output_duration(e)
+        self.ed_len.configure(text=f"Length {fmt_clock(out, False)}")
+        if info["has_video"]:
+            self.ed_crop_hint.configure(
+                text="Drag the box on the preview to choose what's kept." if e["aspect"] != "Original"
+                else "Pick a shape to crop, for example 9:16 for Shorts and Reels.")
+        else:
+            self.ed_crop_hint.configure(text="This file has no picture.")
+        p = editor_engine.problem(info, e)
+        if p:
+            self.ed_estimate.configure(text=p, text_color=RED)
+            self.ed_hint.configure(text="")
+            return
+        self.ed_estimate.configure(
+            text=f"About {fmt_bytes(editor_engine.estimate_size(info, e))}   ·   {fmt_clock(out, False)} long",
+            text_color=MUTED)
+        if editor_engine.is_fast(info, e):
+            self.ed_hint.configure(
+                text="Saves in seconds at full quality: picture and sound are copied as they are"
+                     + (", with the subtitle track added." if e.get("subs") else "."), text_color=GREEN)
+        elif e.get("subs") and e["subs"].get("mode") == editor_engine.SUB_MODES[0] and editor_engine.is_fast(
+                info, dict(e, subs=dict(e["subs"], mode=editor_engine.SUB_MODES[1]))):
+            self.ed_hint.configure(text="Burning in redraws every frame, so this takes a while. "
+                                        "Choose Subtitle track to save in seconds.", text_color=AMBER)
+        elif e["format"] != "MP3" and out > 600:
+            self.ed_hint.configure(text="Long video: exporting can take a while. It runs in the Queue.",
+                                   text_color=MUTED)
+        else:
+            self.ed_hint.configure(text="Saved as a new file next to the original.", text_color=MUTED)
+
+    # ---- play inside the editor
+    def _ed_stop_player(self):
+        self._ed_stop_playback(show_frame=False)
+
+    def ed_play(self):
+        """Play / Pause. The picture plays in the editor's preview and the playhead follows it."""
+        if not self.ed:
+            return
+        if self.ed_playing:
+            self._ed_stop_playback()
+            return
+        if self.ed_t >= editor_engine.timeline_end(self.ed) - 0.05:
+            self.ed_t = 0.0
+        self._ed_start_playback()
+
+    def _ed_start_playback(self):
+        import queue as _q
+        import time
+        E = editor_engine
+        self._ed_kill_procs()
+        cv = self.ed_canvas
+        box = (min(max(cv.winfo_width(), 160), 1280), min(max(cv.winfo_height(), 90), 800))
+        st = E.preview_streams(self.ed_info, self.ed, self.ed_t, box)
+        if not st or st["length"] <= 0.05:
+            self.show_toast("Nothing to play from here. Move the playhead onto a clip.")
+            return
+        flags = E.NO_WINDOW
+        procs = []
+        frames = _q.Queue(maxsize=12)
+        try:
+            if st["video"]:
+                cmd, w, h = st["video"]
+                v = subprocess.Popen(cmd, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL, creationflags=flags, bufsize=w * h * 3 * 2)
+                procs.append(v)
+
+                def reader(p=v, size=w * h * 3):
+                    n = 0
+                    while True:
+                        buf = p.stdout.read(size)
+                        if len(buf) < size:
+                            break
+                        try:
+                            frames.put((n, buf), timeout=5)
+                        except _q.Full:
+                            break
+                        n += 1
+                    frames.put(None)
+
+                threading.Thread(target=reader, daemon=True).start()
+            if st["audio"]:
+                rcmd, pcmd = st["audio"]
+                r = subprocess.Popen(rcmd, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL, creationflags=flags)
+                p = subprocess.Popen(pcmd, stdin=r.stdout, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                     creationflags=flags)
+                r.stdout.close()
+                procs += [r, p]
+        except OSError as e:
+            for p in procs:
+                p.kill()
+            self.show_toast(f"Couldn't play: {e}")
+            return
+        self.ed_procs = procs
+        self.ed_playing = True
+        self.ed_sel_keep = self.ed_sel
+        self.ed_play_state = {"start_T": self.ed_t, "len": st["length"], "frames": frames,
+                              "size": st["video"][1:] if st["video"] else None, "clock": None,
+                              "began": time.monotonic(), "ended": not st["video"], "shown": -1}
+        self.ed_play_btn.configure(text="Pause", image=self.icon("pause", 14, ACCENT_TEXT, nudge=1))
+        self.ed_in_gap = False
+        self._ed_play_tick()
+
+    def _ed_play_tick(self):
+        import queue as _q
+        import time
+        if not self.ed_playing:
+            return
+        s = self.ed_play_state
+        now = time.monotonic()
+        if s["clock"] is None:
+            # start the clock when the first picture is ready (or straight away for sound only)
+            if s["size"] is None or not s["frames"].empty() or now - s["began"] > 3:
+                s["clock"] = now
+            else:
+                self.ed_play_job = self.after(10, self._ed_play_tick)
+                return
+        elapsed = now - s["clock"]
+        want = int(elapsed * editor_engine.PREVIEW_FPS)
+        frame = None
+        while s["size"] is not None and not (s["ended"] and s.get("next") is None):
+            item = s.get("next")  # a frame that was decoded early waits here for its time
+            if item is None:
+                try:
+                    item = s["frames"].get_nowait()
+                except _q.Empty:
+                    break
+                if item is None:
+                    s["ended"] = True
+                    break
+            if item[0] > want:
+                s["next"] = item
+                break
+            s["next"] = None
+            frame = item
+        if frame is not None:
+            w, h = s["size"]
+            s["shown"] = frame[0]
+            self.ed_play_img = Image.frombytes("RGB", (w, h), frame[1])
+            self._ed_draw_playing()
+        self.ed_t = min(s["start_T"] + elapsed, editor_engine.timeline_end(self.ed))
+        self.ed_time.configure(text=f"{fmt_clock(self.ed_t)} / {fmt_clock(editor_engine.timeline_end(self.ed))}")
+        self._ed_draw_playhead()
+        if elapsed >= s["len"] or (s["ended"] and s["frames"].empty() and elapsed >= s["len"] - 0.2):
+            self.ed_t = min(s["start_T"] + s["len"], editor_engine.timeline_end(self.ed))
+            self._ed_stop_playback()
+            return
+        self.ed_play_job = self.after(15, self._ed_play_tick)
+
+    def _ed_draw_playing(self):
+        cv = self.ed_canvas
+        cw, ch = cv.winfo_width(), cv.winfo_height()
+        img = self.ed_play_img
+        s = min(cw / img.width, ch / img.height)
+        if abs(s - 1) > 0.02:
+            img = img.resize((max(1, int(img.width * s)), max(1, int(img.height * s))), Image.BILINEAR)
+        self.ed_photo = ImageTk.PhotoImage(img)
+        cv.delete("all")
+        cv.create_image(cw // 2, ch // 2, image=self.ed_photo)
+        area = ((cw - img.width) // 2, (ch - img.height) // 2, img.width, img.height)
+        self._ed_draw_cue(cv, *area)
+        self._ed_draw_texts(cv, *area)
+
+    def _ed_kill_procs(self):
+        for p in self.ed_procs:
+            if p.poll() is None:
+                try:
+                    p.kill()
+                except OSError:
+                    pass
+        self.ed_procs = []
+
+    def _ed_stop_playback(self, show_frame=True):
+        """Stop playing and leave the playhead where it got to."""
+        was = self.ed_playing
+        self.ed_playing = False
+        if getattr(self, "ed_play_job", None):
+            try:
+                self.after_cancel(self.ed_play_job)
+            except Exception:  # noqa: BLE001
+                pass
+            self.ed_play_job = None
+        self._ed_kill_procs()
+        if was:
+            self.ed_play_btn.configure(text="Play", image=self.icon("play", 14, ACCENT_TEXT, nudge=1))
+            if show_frame and self.ed:
+                self._ed_seek(self.ed_t)
+
+    def ed_export(self):
+        before = len(self.jobs)
+        self._ed_export()
+        if len(self.jobs) > before:  # exported: closing won't ask to save
+            self.ed_saved_json = self._ed_snapshot_json()
+
+    def _ed_export(self):
+        if not self.ed:
+            return
+        p = editor_engine.problem(self.ed_info, self.ed)
+        if p:
+            self.show_toast(p, 5000)
+            return
+        import copy
+        out = editor_engine.output_path(self.ed_info, self.ed, self.ed_reserved)
+        self.ed_reserved.add(out)
+        job = ExportJob(self.ed_info, copy.deepcopy(self.ed), out)
+        self._enqueue([job])
+        if self.ed_frame is not None and self.ed_info["has_video"]:
+            img = self._ed_look_image(self.ed_frame)
+            c = editor_engine.crop_rect(self.ed_info, self.ed)
+            if c:
+                W, _ = editor_engine.display_size(self.ed_info, self.ed)
+                k = img.width / W
+                img = img.crop((int(c[0] * k), int(c[1] * k), int((c[0] + c[2]) * k), int((c[1] + c[3]) * k)))
+            self.events.put(("job_thumb", job, img))
+
+    def _run_export(self, job):
+        import time
+        started = time.monotonic()
+
+        def progress(f):
+            job.progress = f
+            el = time.monotonic() - started
+            left = el / f - el if f > 0.02 else None
+            job.detail = f"Exporting   ·   {f * 100:.0f}%" + (f"   ·   about {fmt_duration(left)} left"
+                                                              if left is not None else "")
+            job.dirty = True
+
+        try:
+            cmd, out_dur = editor_engine.build_command(job.info, job.edit, job.out)
+            editor_engine.run_export(cmd, out_dur, progress, job.cancel)
+            job.filepath = job.out
+            job.status, job.progress = "done", 1.0
+            job.detail = f"{fmt_bytes(os.path.getsize(job.out))}   ·   {os.path.basename(job.out)}"
+        except editor_engine.ExportStopped:
+            job.status, job.detail = "cancelled", ""
+        except Exception as e:  # noqa: BLE001
+            job.status, job.detail = "error", clean_err(e)
+        job.dirty = True
+        self.events.put(("job_done", job))
 
     # ---------------------------------------------------------- history page
     def _build_history_page(self, page):
@@ -2069,8 +5234,9 @@ class App(ctk.CTk):
             row = ctk.CTkFrame(box, fg_color="transparent")
             row.grid(row=2 * i, column=0, sticky="we", padx=6, pady=4)
             row.grid_columnconfigure(1, weight=1)
-            audio = (h.get("summary") or "").startswith("Audio")
-            self.icon_tile(row, "music" if audio else "video", 42, INPUT, MUTED, 11).grid(
+            summ = h.get("summary") or ""
+            kind_icon = "music" if summ.startswith("Audio") else "scissors" if summ.startswith("Edit") else "video"
+            self.icon_tile(row, kind_icon, 42, INPUT, MUTED, 11).grid(
                 row=0, column=0, rowspan=2, padx=(12, 14), pady=10)
             ctk.CTkLabel(row, text=shorten(h.get("title"), 80), font=self.F["h3"], anchor="w", height=20).grid(
                 row=0, column=1, sticky="we", pady=(12, 0))
@@ -2088,10 +5254,15 @@ class App(ctk.CTk):
             if not exists:
                 play.configure(state="disabled")
             play.pack(side="left", padx=(0, 4))
-            for ic, tip, cmd in (("folder", "Show in folder", lambda p=h.get("path"): reveal(p)),
-                                 ("link", "Open the original page", lambda u=h.get("url"): webbrowser.open(u)),
-                                 ("retry", "Download again", lambda u=h.get("url"): self._redownload(u)),
-                                 ("close", "Remove from history", lambda e=h: self._delete_history(e))):
+            row_btns = []
+            if exists and editor_engine.available():
+                row_btns.append(("scissors", "Edit in the Editor", lambda p=h.get("path"): self.ed_load(p)))
+            row_btns.append(("folder", "Show in folder", lambda p=h.get("path"): reveal(p)))
+            if h.get("url"):
+                row_btns += [("link", "Open the original page", lambda u=h.get("url"): webbrowser.open(u)),
+                             ("retry", "Download again", lambda u=h.get("url"): self._redownload(u))]
+            row_btns.append(("close", "Remove from history", lambda e=h: self._delete_history(e)))
+            for ic, tip, cmd in row_btns:
                 self.ghost(bf, "", cmd, ic, color=MUTED, height=32, border=False, tip=tip).pack(side="left",
                                                                                                 padx=1)
 
@@ -2227,7 +5398,7 @@ class App(ctk.CTk):
 
         c = section("Download engine", "The tools that do the downloading. Both are free and open source.")
         _, self.update_label = row(
-            c, f"yt-dlp  ·  version {yt_dlp.version.__version__}",
+            c, f"yt-dlp  ·  version {ytdlp_version()}",
             "Downloads from YouTube and about 1,600 other sites.\n"
             "Update it when downloads start failing. Websites change often.", ytdlp_controls)
         row(c, "ffmpeg",
@@ -2246,6 +5417,7 @@ class App(ctk.CTk):
                       "just as your browser would. That site can see your IP address, as usual."),
             ("history", "History, settings and unfinished downloads are saved only on this PC. Clear history "
                         "any time on the History page."),
+            ("scissors", "The Editor works entirely on this PC. Nothing you open or export is uploaded."),
             ("paste", "Clipboard watching reads copied text on this PC to spot YouTube links. Nothing is sent "
                       "anywhere. Turn it off under Behaviour."),
             ("settings", "Use cookies from (off by default): some videos (age-restricted, members-only, "
@@ -2278,6 +5450,8 @@ class App(ctk.CTk):
     def _set_appearance(self, value):
         ctk.set_appearance_mode(value)
         self.save_settings()
+        if self.ed:
+            self.after(50, self._ed_changed)
 
     def update_ytdlp(self):
         self.update_btn.configure(state="disabled", text="Updating…")
@@ -2316,6 +5490,38 @@ class App(ctk.CTk):
                     self.set_status(f"Couldn't load this link: {ev[2]}", "error")
                 elif kind == "job_done":
                     self._on_job_done(ev[1])
+                elif kind.startswith("ed_") and ev[1] == self.ed_token:
+                    if kind == "ed_loaded":
+                        self._ed_loaded(ev[2])
+                    elif kind == "ed_error":
+                        self.ed_sub.configure(text="Open a video to trim, crop and adjust it.")
+                        self.show_toast(f"Couldn't open that file: {ev[2]}", 5000)
+                    elif kind == "ed_refresh" and self.ed:
+                        self._ed_update_info()
+                        self._ed_draw_timeline()
+                    elif kind == "ed_audio" and self.ed:
+                        self._ed_audio_added(*ev[2:])
+                    elif kind == "ed_audio_error":
+                        self.show_toast(f"Couldn't add that file: {ev[2]}", 5000)
+                    elif kind == "ed_frame":
+                        self._ed_frame_arrived(ev[2], ev[3])
+                    elif kind == "ed_tile":
+                        tiles, _, _ = self._ed_tiles_for(ev[2]) if self.ed else ({}, 0, 0)
+                        tiles[ev[3]] = ev[4]
+                        self.ed_tiles_dirty = True
+                    elif kind == "ed_video" and self.ed:
+                        self._ed_video_added(*ev[2:])
+                    elif kind == "ed_subs" and self.ed:
+                        self._ed_subs_added(*ev[2:])
+                    elif kind == "ed_pip":
+                        self.__dict__.setdefault("_pip_frames", {})[ev[2]] = ev[3]
+                        if self.ed and not self.ed_playing:
+                            self._ed_draw_preview()
+                    elif kind == "ed_snap":
+                        if ev[3]:
+                            self.show_toast(f"Couldn't save the frame: {ev[3]}", 5000)
+                        else:
+                            self.show_toast(f"Frame saved  ·  {shorten(os.path.basename(ev[2]), 60)}", 4000)
                 elif kind == "job_thumb":
                     job, img = ev[1], ev[2]
                     if job.widgets and job.widgets["thumb"].winfo_exists():
@@ -2329,6 +5535,9 @@ class App(ctk.CTk):
         except queue.Empty:
             pass
 
+        if getattr(self, "ed_tiles_dirty", False):  # redraw the filmstrip once per tick, not per tile
+            self.ed_tiles_dirty = False
+            self._ed_draw_timeline()
         try:
             # scheduler
             limit = int(self.concurrent_var.get() or 2)
@@ -2371,29 +5580,44 @@ class App(ctk.CTk):
             self.after(120, self.poll)
 
     def on_close(self):
-        unfinished = [j for j in self.jobs if j.active or j.status in ("queued", "paused")]
-        if unfinished and not messagebox.askyesno(
-                "Unfinished downloads",
-                f"{len(unfinished)} download(s) aren't finished.\n\n"
-                "They'll be paused and kept. Press Resume next time you open the app "
-                "to continue where they left off.\n\nQuit now?"):
+        if not self._ed_may_discard("quit"):
             return
+        self._ensure_page("editor")  # (already built unless the app is closed straight away)
+        pending = [j for j in self.jobs if j.active or j.status in ("queued", "paused")]
+        exports = [j for j in pending if isinstance(j, ExportJob)]
+        unfinished = [j for j in pending if not isinstance(j, ExportJob)]
+        msg = []
+        if unfinished:
+            msg.append(f"{len(unfinished)} download(s) aren't finished. They'll be paused and kept. Press Resume "
+                       "next time you open the app to continue where they left off.")
+        if exports:
+            msg.append(f"{len(exports)} export(s) aren't finished. They'll be stopped, and you can export "
+                       "again later.")
+        if msg and not messagebox.askyesno("Unfinished work", "\n\n".join(msg) + "\n\nQuit now?"):
+            return
+        self._ed_stop_player()
         for j in self.jobs:
-            if j.active:
+            if isinstance(j, ExportJob):
+                if j.active or j.status in ("queued", "paused"):
+                    j.cancel.set()
+                    j.status = j.status if j.active else "cancelled"
+            elif j.active:
                 j.pause.set()
         # give running downloads a moment to stop cleanly
         deadline = datetime.now().timestamp() + 4
-        while any(j.status == "downloading" for j in self.jobs) and datetime.now().timestamp() < deadline:
+        while any(j.status == "downloading" or (isinstance(j, ExportJob) and j.active) for j in self.jobs) \
+                and datetime.now().timestamp() < deadline:
             self.update()
             self.after(50)
         self.save_unfinished()
+        editor_engine.cleanup()  # temporary subtitle files made for exports
         self.save_settings()
         self.thumb_pool.shutdown(wait=False, cancel_futures=True)
         self.destroy()
 
     def save_unfinished(self):
         keep = [j.to_dict() for j in self.jobs
-                if j.active or j.status in ("queued", "paused")]
+                if not isinstance(j, ExportJob) and (j.active or j.status in ("queued", "paused"))]
         try:
             save_json(QUEUE_FILE, keep)
         except OSError:

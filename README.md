@@ -3,7 +3,7 @@
 # YT Downloader
 
 A Windows app for downloading YouTube videos, Shorts, music and playlists, plus videos from about
-1,600 other websites. **Version 1.0.0** ([changelog](CHANGELOG.md)).
+1,600 other websites, with a built-in video editor. **Version 2.0.0** ([changelog](CHANGELOG.md)).
 
 > Please only download videos you own or have permission to download.
 
@@ -35,6 +35,12 @@ menu and **Settings → Apps**. No administrator rights are needed.
 - **Batch links**, and YouTube links you copy are picked up automatically
 - **About 1,600 websites**, including Vimeo, X, Instagram, TikTok, Facebook, Reddit and SoundCloud.
   Copy-protected services such as Netflix and Spotify can't be downloaded.
+- **Editor:** a timeline with several video and audio tracks to split, trim, move and reorder clips, separate
+  a clip's sound, add music, other videos (also as picture in picture), transitions, text and titles, and
+  subtitles, set each clip's volume and fades, lower music under voices, export under a chosen file size, play
+  and scrub through your edit, crop for Shorts and Reels, rotate, change speed and look, save frames as
+  pictures, save your edit as a project to finish later, and export as MP4, WEBM, GIF or MP3. Your original
+  file is never changed
 - Modern **dark and light** themes
 
 ## Privacy
@@ -42,6 +48,7 @@ menu and **Settings → Apps**. No administrator rights are needed.
 - **No account, ads, analytics or tracking.** Nothing about you is sent to the developer or anyone else.
 - The app only connects to the website you download from, as your browser would. It also connects to
   its update server when you click **Update**, and when you run setup.
+- The editor works entirely on your PC. Nothing you edit is uploaded.
 - Your history, settings and downloads stay on your PC. You can clear the history any time.
 - **Clipboard pickup** checks copied text on your PC for YouTube links. Nothing is saved or sent.
   Turn it off in **Settings → Behaviour**.

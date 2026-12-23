@@ -64,7 +64,7 @@ echo   [1/3] Installing the packages it needs...
 "!PY!" -m pip install -q --disable-pip-version-check -U -r requirements.txt || goto :fail
 
 echo   [2/3] Copying the app to %DEST%
-robocopy "src" "%DEST%\src" yt_downloader.py /NFL /NDL /NJH /NJS /NP >nul
+robocopy "src" "%DEST%\src" *.py /NFL /NDL /NJH /NJS /NP >nul
 if errorlevel 8 goto :fail
 robocopy "assets" "%DEST%\assets" /MIR /NFL /NDL /NJH /NJS /NP >nul
 if errorlevel 8 goto :fail

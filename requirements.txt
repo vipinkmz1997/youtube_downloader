@@ -1,3 +1,4 @@
 yt-dlp
 customtkinter
 pillow
+tkinterdnd2
