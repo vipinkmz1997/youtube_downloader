@@ -1,5 +1,5 @@
 """
-YouTube Downloader — a modern desktop app built on yt-dlp + CustomTkinter.
+Clipcub — save videos and music from about 1,600 websites, and edit them.
 
 Features: link preview with thumbnail, real quality list with size estimates,
 playlist picker, audio extraction (MP3/M4A/OPUS/FLAC/WAV), subtitles,
@@ -33,7 +33,15 @@ from tkinter import filedialog, messagebox
 PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # folder holding src/ and assets/
 ICON_FILE = os.path.join(PROJECT_DIR, "assets", "icon.ico")
 # settings, history and unfinished downloads live in the user's profile, not next to the app
-DATA_DIR = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "YT Downloader")
+_LOCAL = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+DATA_DIR = os.path.join(_LOCAL, "Clipcub")
+# The app used to be called "YT Downloader": carry its settings, history and queue over once.
+_OLD_DATA = os.path.join(_LOCAL, "YT Downloader")
+if not os.path.exists(DATA_DIR) and os.path.isdir(_OLD_DATA):
+    try:
+        os.replace(_OLD_DATA, DATA_DIR)
+    except OSError:
+        pass
 
 try:
     import customtkinter as ctk
@@ -173,7 +181,7 @@ PROJECT_URL = "https://github.com/vipinkmz1997/youtube_downloader"
 SUPPORTED_LIST_URL = "https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md"
 
 DEFAULT_SETTINGS = {
-    "folder": os.path.join(os.path.expanduser("~"), "Downloads", "YouTube"),
+    "folder": os.path.join(os.path.expanduser("~"), "Downloads", "Clipcub"),
     "appearance": "Dark",
     "max_concurrent": "2",
     "speed_limit_kb": "0",
@@ -1475,7 +1483,7 @@ class TopBar(tk.Canvas):
         logo = _cached(("logo", round(30 * sf), mode), lambda: ImageTk.PhotoImage(
             glow_logo(30, mode).resize((round(63 * sf),) * 2, Image.LANCZOS)))
         self.create_image(round(26 * sf), cy, image=logo, anchor="w")
-        self.create_text(round(82 * sf), cy, text="YT Downloader", anchor="w", fill=C(TEXT),
+        self.create_text(round(82 * sf), cy, text="Clipcub", anchor="w", fill=C(TEXT),
                          font=(app.fonts["display"], -round(16 * sf)))
         # pages
         font = (app.fonts["semi"], -round(13.5 * sf))
@@ -1578,7 +1586,7 @@ class App(ctk.CTk, *_DND_BASE):
         except Exception:
             ctk.set_default_color_theme("blue")
         super().__init__()
-        self.title("YT Downloader")
+        self.title("Clipcub")
         self._set_icon(self)
         self.geometry("1280x840")
         self.minsize(1120, 740)
@@ -6694,7 +6702,7 @@ class App(ctk.CTk, *_DND_BASE):
         finish(c)
 
         c = section("About", "Version, project page and where your data is kept.")
-        row(c, f"YT Downloader {__version__}", "github.com/vipinkmz1997/youtube_downloader",
+        row(c, f"Clipcub {__version__}", "github.com/vipinkmz1997/youtube_downloader",
             lambda m: self.ghost(m, "Project page", lambda: webbrowser.open(PROJECT_URL), "link", height=36))
         row(c, "App data", "Settings, history and unfinished downloads.",
             lambda m: self.ghost(m, "Open folder", lambda: self._open_folder(DATA_DIR), "folder", height=36))
@@ -6907,7 +6915,7 @@ def main():
     if sys.platform == "win32":
         try:  # own taskbar button and icon instead of Python's
             import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("YTDownloader.App")
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Clipcub.App")
         except Exception:
             pass
     _migrate_old_data()

@@ -1,5 +1,12 @@
 # Changelog
 
+## Next (in progress)
+
+- **New name: Clipcub.** The app does far more than YouTube downloads, so it has a name of its own.
+  Installing it replaces YT Downloader and moves your settings, history and unfinished downloads across
+- On a new install, downloads go to *Downloads\Clipcub*. If you already use the app, your download folder
+  stays as it is
+
 ## 3.0.0 (2026-12-24)
 
 **New look: Aurora**

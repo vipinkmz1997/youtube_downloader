@@ -1,9 +1,9 @@
 <p align="center"><img src="assets/icon.png" width="96" alt=""></p>
 
-# YT Downloader
+# Clipcub
 
-A Windows app for downloading YouTube videos, Shorts, music and playlists, plus videos from about
-1,600 other websites, with a built-in video editor. **Version 3.0.0** ([changelog](CHANGELOG.md)).
+Save videos, Shorts, music and playlists from YouTube and about 1,600 other websites, then trim,
+combine and polish them in the built-in video editor. A Windows app. **Version 3.0.0** ([changelog](CHANGELOG.md)).
 
 > Please only download videos you own or have permission to download.
 
@@ -16,11 +16,12 @@ You need **Windows 10 or 11** and an internet connection.
    - If Windows shows **"Windows protected your PC"**, click **More info → Run anyway**.
    - If setup asks to install a missing component, answer **Y**.
 
-Setup installs everything the app needs and adds **YT Downloader** to your Desktop, the Start
+Setup installs everything the app needs and adds **Clipcub** to your Desktop, the Start
 menu and **Settings → Apps**. No administrator rights are needed.
 
 - **Update:** download the new version and run `Install.bat` again. Your settings and history are kept.
-- **Uninstall:** Settings → Apps → Installed apps → YT Downloader → **Uninstall**. Your downloaded
+  (Clipcub used to be called YT Downloader; installing it replaces the old app and keeps your data.)
+- **Uninstall:** Settings → Apps → Installed apps → Clipcub → **Uninstall**. Your downloaded
   videos are never deleted.
 
 ## Features

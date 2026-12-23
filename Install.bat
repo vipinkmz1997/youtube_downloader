@@ -1,17 +1,19 @@
 @echo off
 setlocal EnableDelayedExpansion
 cd /d "%~dp0"
-title YT Downloader - Setup
-set "DEST=%LOCALAPPDATA%\Programs\YT Downloader"
-set "DATA=%LOCALAPPDATA%\YT Downloader"
+title Clipcub - Setup
+set "DEST=%LOCALAPPDATA%\Programs\Clipcub"
+set "OLDDEST=%LOCALAPPDATA%\Programs\YT Downloader"
+set "DATA=%LOCALAPPDATA%\Clipcub"
+set "OLDDATA=%LOCALAPPDATA%\YT Downloader"
 set "PYDIR=%LOCALAPPDATA%\Programs\Python\Python312"
 rem  Install.bat /y  answers Yes to every question (for unattended setup)
 set "AUTO="
 if /i "%~1"=="/y" set "AUTO=1"
 
 echo.
-echo   YT Downloader setup
-echo   -------------------
+echo   Clipcub setup
+echo   -------------
 echo   Installs the app for your Windows account, with a Desktop shortcut,
 echo   a Start menu entry and an entry in Settings ^> Apps.
 echo   Anything missing (Python, ffmpeg) can be installed for you.
@@ -30,10 +32,10 @@ if not defined PY (
     echo   Installing Python 3.12 for your account. This takes a minute or two...
     winget install --exact --id Python.Python.3.12 --source winget --scope user --silent ^
         --accept-package-agreements --accept-source-agreements ^
-        --override "/quiet InstallAllUsers=0 PrependPath=1 Include_test=0" >"%TEMP%\ytd-python.log" 2>&1
+        --override "/quiet InstallAllUsers=0 PrependPath=1 Include_test=0" >"%TEMP%\clipcub-python.log" 2>&1
     call :find_python
     if not defined PY (
-        echo   Python could not be installed. Details: %TEMP%\ytd-python.log
+        echo   Python could not be installed. Details: %TEMP%\clipcub-python.log
         goto :fail
     )
 )
@@ -51,7 +53,7 @@ if defined FFMPEG (
         call :ask "Download and install ffmpeg now (from Microsoft's winget catalogue)" && (
             echo   Installing ffmpeg...
             winget install --exact --id Gyan.FFmpeg --source winget --silent ^
-                --accept-package-agreements --accept-source-agreements >"%TEMP%\ytd-ffmpeg.log" 2>&1
+                --accept-package-agreements --accept-source-agreements >"%TEMP%\clipcub-ffmpeg.log" 2>&1
             call :find_ffmpeg
             if defined FFMPEG (echo   ffmpeg installed.) else (echo   ffmpeg could not be installed. The app works without it, at lower quality.)
         )
@@ -70,6 +72,13 @@ robocopy "assets" "%DEST%\assets" /MIR /NFL /NDL /NJH /NJS /NP >nul
 if errorlevel 8 goto :fail
 copy /y "scripts\uninstall.bat" "%DEST%\Uninstall.bat" >nul || goto :fail
 
+rem The app used to be called "YT Downloader": move its settings, history and queue, and remove the old copy.
+if exist "%OLDDATA%\settings.json" if not exist "%DATA%\settings.json" (
+    if exist "%DATA%" rd "%DATA%" 2>nul
+    move "%OLDDATA%" "%DATA%" >nul 2>nul || robocopy "%OLDDATA%" "%DATA%" /E /NFL /NDL /NJH /NJS /NP >nul
+)
+if exist "%OLDDEST%\src" rd /s /q "%OLDDEST%" 2>nul
+
 rem Settings and history used to live in a "data" folder here; move them to the profile folder.
 if exist "data\settings.json" if not exist "%DATA%\settings.json" (
     mkdir "%DATA%" 2>nul
@@ -80,10 +89,10 @@ echo   [3/3] Creating shortcuts...
 powershell -NoProfile -ExecutionPolicy Bypass -File "scripts\register.ps1" -InstallDir "%DEST%" -Python "!PY!" || goto :fail
 
 echo.
-echo   Done^^! Open "YT Downloader" from your Desktop or the Start menu.
+echo   Done^^! Open "Clipcub" from your Desktop or the Start menu.
 echo   Run this again any time to install an updated version.
 echo.
-start "" "%DEST%\YT Downloader.lnk"
+start "" "%DEST%\Clipcub.lnk"
 if not defined AUTO pause
 exit /b 0
 

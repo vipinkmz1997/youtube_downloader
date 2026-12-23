@@ -1183,7 +1183,7 @@ PROJECT_EXT = ".ytedit"
 def save_project(path, info, edit):
     """Write the edit to a small text file that points at the media it uses (the media isn't copied)."""
     import json
-    data = {"app": "YT Downloader editor", "version": 1, "media": info["path"], "edit": edit}
+    data = {"app": "Clipcub editor", "version": 1, "media": info["path"], "edit": edit}
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=1)
