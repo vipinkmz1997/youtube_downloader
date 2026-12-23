@@ -4,6 +4,8 @@
 
 - **New name: Clipcub.** The app does far more than YouTube downloads, so it has a name of its own.
   Installing it replaces YT Downloader and moves your settings, history and unfinished downloads across
+- **New icon:** a bear cub hugging a glowing film strip, drawn separately for every size so it stays crisp
+  on the taskbar and Desktop
 - On a new install, downloads go to *Downloads\Clipcub*. If you already use the app, your download folder
   stays as it is
 

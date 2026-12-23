@@ -684,26 +684,292 @@ def _gradient(size, tl, tr, bl, br):
     return corners.resize(size, Image.BILINEAR).convert("RGBA")
 
 
-def make_logo(px, scale=2):
-    """App logo: a white download arrow on an aurora tile, cyan light flowing into violet. px*scale pixels."""
-    S = 4 * px * scale // 2
-    grad = _gradient((S, S), (30, 198, 236), (90, 142, 248), (118, 108, 247), (166, 92, 246))
-    # a soft band of brighter light across the upper left, like the aurora itself
-    band = Image.new("L", (S // 8 + 1, S // 8 + 1), 0)
-    ImageDraw.Draw(band).ellipse((-S // 16, -S // 20, S // 11, S // 18), fill=120)
-    band = band.filter(ImageFilter.GaussianBlur(S / 64)).resize((S, S), Image.BILINEAR)
-    grad.alpha_composite(Image.merge("RGBA", (*[Image.new("L", (S, S), 255)] * 3, band)))
-    mask = Image.new("L", (S, S), 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, S - 1, S - 1), radius=S * 0.3, fill=255)
+# ----------------------------------------------------------------------- logo
+_CUB_LIGHT, _CUB_MID, _CUB_DARK = (252, 208, 146), (228, 158, 90), (190, 112, 58)
+_CUB_SNOUT, _CUB_EAR, _CUB_INK = (255, 238, 212), (232, 146, 120), (38, 22, 34)
+_CUB_TINTS = (((34, 211, 238), (99, 179, 250)), ((129, 140, 248), (167, 139, 250)), ((192, 132, 252), (240, 132, 236)))
+
+# Geometry for each detail level, in grid units (the tile is grid x grid). Small sizes sit on whole pixels.
+_CUB_LEVELS = {
+    "tiny": dict(grid=16, tile_r=4, ears=((4, 4.5), (12, 4.5)), ear_r=2.6, inner_r=1.2,
+                 head=(8, 9.5, 6.1, 5.4), eyes=((5, 8), (11, 8)), eye_r=1.05,
+                 snout=(8, 11.6, 2.9, 2.0), nose=(7, 10.2, 9, 11.8)),
+    "t20": dict(grid=20, tile_r=5, ears=((5, 5.5), (15, 5.5)), ear_r=3.2, inner_r=1.5,
+                head=(10, 11.5, 7.6, 6.7), eyes=((7, 10), (13, 10)), eye_r=1.05,
+                snout=(10, 13.9, 3.4, 2.4), nose=(9, 12.4, 11, 14.0)),
+    "small": dict(grid=24, tile_r=5.5, ears=((6, 6), (18, 6)), ear_r=3.5, inner_r=1.7,
+                  head=(12, 11, 8.5, 7.3), eyes=((8, 10), (16, 10)), eye_r=1.2,
+                  snout=(12, 13.7, 3.6, 2.5), nose=(10.9, 12.4, 13.1, 13.9),
+                  strip=(2.5, 18.5, 21.5, 22.5, 0, 2, False), paws=((7, 19, 2.1), (17, 19, 2.1))),
+    "mid": dict(grid=32, tile_r=7.2, ears=((8, 7.5), (24, 7.5)), ear_r=4.6, inner_r=2.4,
+                head=(16, 13.8, 11, 9.3), eyes=((11, 13), (21, 13)), eye_r=1.6, catch=True,
+                snout=(16, 17.6, 4.5, 3.3), nose=(14.5, 15.6, 17.5, 17.6),
+                strip=(3, 23.5, 29, 29.5, 0, 2, True), paws=((9.5, 24, 2.7), (22.5, 24, 2.7))),
+    "full": dict(grid=100, tile_r=22.5, ears=((28.5, 21.5), (71.5, 21.5)), ear_r=9.6, inner_r=5.4,
+                 head=(50, 42.5, 26.5, 23.5), eyes=((40.5, 42), (59.5, 42)), eye_r=3.2, catch=True,
+                 snout=(50, 52.6, 10.2, 7.2), nose=(46.8, 48.6, 53.2, 52.6), smile=True, blush=True,
+                 body=(50, 95, 27, 24), strip=(14, 66, 86, 86, -4, 3, True),
+                 paws=((30.5, 68.6, 6.9), (69.5, 66.2, 6.9)), shade=True, rim=True, sparkle=True),
+}
+
+
+def _cub_level(px):
+    return "full" if px >= 44 else "mid" if px >= 28 else "small" if px >= 22 else "t20" if px >= 19 else "tiny"
+
+
+def _cub_mask(S):
+    return Image.new("L", (S, S), 0)
+
+
+def _cub_paint(img, mask, src, alpha=255):
+    from PIL import ImageChops
+    if alpha != 255:
+        mask = mask.point(lambda v: v * alpha // 255)
+    if isinstance(src, tuple):
+        layer = Image.new("RGBA", img.size, src + (255,))
+        layer.putalpha(mask)
+    else:
+        layer = src.copy()
+        layer.putalpha(ImageChops.multiply(layer.getchannel("A"), mask))
+    img.alpha_composite(layer)
+
+
+def _cub_radial(S, inner, outer, cx, cy, r):
+    """inner colour at (cx, cy) easing to outer colour at radius r."""
+    g = Image.radial_gradient("L").resize((max(2, int(2 * r)),) * 2, Image.BILINEAR)
+    m = Image.new("L", (S, S), 255)
+    m.paste(g, (int(cx - r), int(cy - r)))
+    return Image.composite(Image.new("RGBA", (S, S), outer + (255,)), Image.new("RGBA", (S, S), inner + (255,)), m)
+
+
+def _cub_vgrad(S, top, bottom):
+    return Image.composite(Image.new("RGBA", (S, S), bottom + (255,)), Image.new("RGBA", (S, S), top + (255,)),
+                           Image.linear_gradient("L").resize((S, S), Image.BILINEAR))
+
+
+def _cub_hgrad(S, left, right):
+    return Image.composite(Image.new("RGBA", (S, S), right + (255,)), Image.new("RGBA", (S, S), left + (255,)),
+                           Image.linear_gradient("L").rotate(90).resize(
+                               (S, S), Image.BILINEAR))
+
+
+def draw_cub(px, level=None, ss=8):
+    """The Clipcub mascot icon at px pixels: a bear cub hugging a film strip on an aurora tile. Drawn at ss times
+    the size and scaled down; each small size has its own simpler drawing that sits on whole pixels."""
+    from PIL import ImageChops
+    L = _CUB_LEVELS[level or _cub_level(px)]
+    S = px * ss
+    u = S / L["grid"]  # one grid unit in supersampled pixels
+    full = L["grid"] == 100
+
+    def E(cx, cy, rx, ry=None):
+        ry = rx if ry is None else ry
+        return (u * (cx - rx), u * (cy - ry), u * (cx + rx), u * (cy + ry))
+
+    def ell(*a, fill=255):
+        m = _cub_mask(S)
+        ImageDraw.Draw(m).ellipse(E(*a), fill=fill)
+        return m
+
     img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    img.paste(grad, (0, 0), mask)
-    out = px * scale
-    img = img.resize((out, out), Image.LANCZOS)
-    ratio = 0.72 if out <= 24 else 0.64 if out <= 48 else 0.58  # bolder when tiny
-    arrow = _draw_icon("download", (255, 255, 255, 255), max(1, round(px * ratio * scale / 2)))
-    off = (out - arrow.width) // 2
-    img.alpha_composite(arrow, (off, off))
+    # --- the tile: deep indigo night, an aurora of cyan (top left) into violet (bottom right)
+    tmask = _cub_mask(S)
+    ImageDraw.Draw(tmask).rounded_rectangle((0, 0, S - 1, S - 1), radius=u * L["tile_r"], fill=255)
+    bg = _cub_vgrad(S, (40, 30, 98), (12, 11, 36))
+    q = max(8, S // 8)
+    glow = Image.new("RGBA", (q, q), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(glow)
+    gd.ellipse((-q * 0.4, -q * 0.45, q * 0.6, q * 0.42), fill=(34, 211, 238, 140 if full else 110))
+    gd.ellipse((q * 0.42, q * 0.48, q * 1.4, q * 1.4), fill=(139, 92, 246, 200 if full else 170))
+    glow = glow.filter(ImageFilter.GaussianBlur(q * 0.17)).resize((S, S), Image.BILINEAR)
+    bg.alpha_composite(glow)
+    _cub_paint(img, tmask, bg)
+    if L.get("sparkle"):  # two small stars in the night
+        for (sx, sy, r, a) in ((86, 13, 2.6, 230), (79, 22, 1.4, 170), (14, 58, 1.3, 120)):
+            m = _cub_mask(S)
+            ImageDraw.Draw(m).polygon([(u * sx, u * (sy - r)), (u * (sx + r * 0.28), u * (sy - r * 0.28)),
+                                       (u * (sx + r), u * sy), (u * (sx + r * 0.28), u * (sy + r * 0.28)),
+                                       (u * sx, u * (sy + r)), (u * (sx - r * 0.28), u * (sy + r * 0.28)),
+                                       (u * (sx - r), u * sy), (u * (sx - r * 0.28), u * (sy - r * 0.28))], fill=a)
+            _cub_paint(img, m, (235, 245, 255))
+    if full:  # a fine inner highlight on the tile's edge, brightest at the top
+        w = max(2, round(u * 0.7))
+        edge = _cub_mask(S)
+        ImageDraw.Draw(edge).rounded_rectangle((w / 2, w / 2, S - 1 - w / 2, S - 1 - w / 2),
+                                               radius=u * L["tile_r"] - w / 2, outline=255, width=w)
+        fade = Image.linear_gradient("L").resize((S, S), Image.BILINEAR).point(lambda v: 150 - v * 120 // 255)
+        _cub_paint(img, ImageChops.multiply(edge, fade), (255, 255, 255))
+
+    # --- silhouettes
+    head = _cub_mask(S)
+    dh = ImageDraw.Draw(head)
+    for ex, ey in L["ears"]:
+        dh.ellipse(E(ex, ey, L["ear_r"]), fill=255)
+    dh.ellipse(E(*L["head"]), fill=255)
+    body = ImageChops.multiply(ell(*L["body"]), tmask) if L.get("body") else None
+
+    # contact shadow on the tile, under the head and strip
+    if full:
+        sh = ell(L["head"][0], L["head"][1] + 7, L["head"][2] * 0.96, L["head"][3], fill=150)
+        x0, y0, x1, y1 = L["strip"][:4]
+        ImageDraw.Draw(sh).rounded_rectangle((u * (x0 + 2), u * (y0 + 5), u * (x1 - 2), u * (y1 + 5)), radius=u * 5,
+                                             fill=170)
+        sh = sh.filter(ImageFilter.GaussianBlur(u * 3.2))
+        _cub_paint(img, ImageChops.multiply(sh, tmask), (5, 3, 18))
+
+    hx, hy, hrx, hry = L["head"]
+    if full:
+        fur = _cub_radial(S, _CUB_LIGHT, _CUB_DARK, u * (hx - 12), u * (hy - 17), u * 62)
+        if body is not None:
+            _cub_paint(img, body, _cub_radial(S, (206, 140, 82), (140, 82, 48), u * 40, u * 80, u * 40))
+        _cub_paint(img, head, fur)
+        # soft sheen on the upper left of the head
+        sheen = ell(hx - 9, hy - 11, 11, 7.5, fill=120).filter(ImageFilter.GaussianBlur(u * 3.5))
+        _cub_paint(img, ImageChops.multiply(sheen, head), (255, 246, 228))
+        # shade where the head meets the strip
+        ao = ell(hx, hy + 24, 24, 9, fill=150).filter(ImageFilter.GaussianBlur(u * 4))
+        _cub_paint(img, ImageChops.multiply(ao, head), (120, 64, 40))
+    else:
+        _cub_paint(img, head, _cub_radial(S, _CUB_LIGHT, _CUB_MID, u * (hx - hrx * 0.4), u * (hy - hry * 0.6),
+                                  u * hrx * 2.2))
+    # inner ears
+    for ex, ey in L["ears"]:
+        side = -1 if ex < hx else 1
+        m = ell(ex + side * L["ear_r"] * 0.06, ey + L["ear_r"] * 0.08, L["inner_r"])
+        _cub_paint(img, m, _cub_radial(S, (244, 170, 140), (206, 116, 96), u * (ex - 1), u * (ey - 1), u * L["inner_r"] * 1.6)
+               if full else _CUB_EAR)
+    # aurora rim light: cyan catches the upper left edge, violet the lower right
+    if L.get("rim"):
+        d = round(u * 0.6)
+        fm = head if body is None else ImageChops.lighter(head, body)
+        br = ImageChops.subtract(fm, ImageChops.offset(fm, -d, -d)).filter(ImageFilter.GaussianBlur(u * 0.35))
+        tl = ImageChops.subtract(fm, ImageChops.offset(fm, d, d)).filter(ImageFilter.GaussianBlur(u * 0.35))
+        _cub_paint(img, ImageChops.multiply(br, tmask), (200, 176, 255), 130)
+        _cub_paint(img, tl, (200, 248, 255), 60)
+    # snout, nose, mouth
+    sx, sy, srx, sry = L["snout"]
+    _cub_paint(img, ell(sx, sy, srx, sry), _cub_radial(S, (255, 246, 230), (240, 214, 178), u * (sx - 2), u * (sy - 2.5),
+                                                u * srx * 1.5) if full else _CUB_SNOUT)
+    nx0, ny0, nx1, ny1 = L["nose"]
+    m = _cub_mask(S)
+    ImageDraw.Draw(m).rounded_rectangle((u * nx0, u * ny0, u * nx1, u * ny1), radius=u * (ny1 - ny0) * 0.48,
+                                        fill=255)
+    _cub_paint(img, m, _CUB_INK)
+    if full:
+        nw, nh, ncx = nx1 - nx0, ny1 - ny0, (nx0 + nx1) / 2
+        _cub_paint(img, ell(ncx - nw * 0.16, ny0 + nh * 0.3, nw * 0.17, nh * 0.15), (255, 255, 255), 190)
+        m = _cub_mask(S)
+        dm = ImageDraw.Draw(m)
+        w = max(2, round(u * 0.95))
+        dm.line([(u * ncx, u * (ny1 - 0.2)), (u * ncx, u * (ny1 + 1.6))], fill=255, width=w)
+        dm.arc((u * (ncx - 3.3), u * (ny1 - 0.4), u * ncx, u * (ny1 + 2.6)), 10, 170, fill=255, width=w)
+        dm.arc((u * ncx, u * (ny1 - 0.4), u * (ncx + 3.3), u * (ny1 + 2.6)), 10, 170, fill=255, width=w)
+        _cub_paint(img, m, _CUB_INK)
+    # eyes with catch-lights
+    r = L["eye_r"]
+    for ex, ey in L["eyes"]:
+        _cub_paint(img, ell(ex, ey, r, r * (1.1 if full else 1)), _CUB_INK)
+        if L.get("catch"):
+            _cub_paint(img, ell(ex - r * 0.3, ey - r * 0.38, r * 0.36), (255, 255, 255))
+            if full:
+                _cub_paint(img, ell(ex + r * 0.35, ey + r * 0.4, r * 0.14), (255, 255, 255), 170)
+    if L.get("blush"):
+        for s in (-1, 1):
+            m = ell(hx + s * 16.2, 49.6, 3.6, 2.2, fill=130).filter(ImageFilter.GaussianBlur(u * 0.8))
+            _cub_paint(img, m, (246, 120, 150))
+
+    # --- the film strip, held up by two paws
+    if L.get("strip"):
+        x0, y0, x1, y1, tilt, frames, holes = L["strip"]
+        h = y1 - y0
+        cx, cy = u * (x0 + x1) / 2, u * (y0 + y1) / 2
+        layer = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+        sm = _cub_mask(S)
+        ImageDraw.Draw(sm).rounded_rectangle((u * x0, u * y0, u * x1, u * y1), radius=u * h * 0.16, fill=255)
+        _cub_paint(layer, sm, _cub_vgrad(S, (52, 46, 96), (18, 16, 42)))
+        fy0, fy1 = (y0 + h * 0.24, y1 - h * 0.24) if holes else (y0 + h * 0.2, y1 - h * 0.2)
+        gap = h * (0.09 if full else 0.12)
+        fw = (x1 - x0 - gap * (frames + 1)) / frames
+        tints = _CUB_TINTS if frames == 3 else (_CUB_TINTS[0], _CUB_TINTS[2])
+        for i in range(frames):
+            fx = x0 + gap + i * (fw + gap)
+            fm = _cub_mask(S)
+            ImageDraw.Draw(fm).rounded_rectangle((u * fx, u * fy0, u * (fx + fw), u * fy1),
+                                                 radius=u * h * (0.08 if full else 0.05), fill=255)
+            _cub_paint(layer, fm, _cub_hgrad(S, *tints[i]) if full else tints[i][0] if i == 0 else tints[i][1])
+            if full:  # a glassy sheen on the top half of each frame
+                gl = _cub_mask(S)
+                ImageDraw.Draw(gl).rectangle((0, 0, S, u * (fy0 + (fy1 - fy0) * 0.42)), fill=80)
+                _cub_paint(layer, ImageChops.multiply(gl, fm), (255, 255, 255))
+        if holes:
+            n = frames * 4 + 1 if full else frames * 3 + 1
+            hw = (x1 - x0) / n * (0.46 if full else 0.5)
+            hh = h * (0.1 if full else 0.13)
+            m = _cub_mask(S)
+            dm = ImageDraw.Draw(m)
+            for row in (y0 + h * 0.12, y1 - h * 0.12):
+                for i in range(n):
+                    hcx = x0 + (x1 - x0) * (i + 0.5) / n
+                    dm.rounded_rectangle((u * (hcx - hw / 2), u * (row - hh / 2), u * (hcx + hw / 2),
+                                          u * (row + hh / 2)), radius=u * hh * 0.3, fill=255)
+            _cub_paint(layer, m, (236, 232, 255))
+        if full:  # a lit top edge
+            e = _cub_mask(S)
+            ImageDraw.Draw(e).rounded_rectangle((u * x0, u * y0, u * x1, u * y1), radius=u * h * 0.16, outline=255,
+                                                width=max(2, round(u * 0.6)))
+            top = _cub_mask(S)
+            ImageDraw.Draw(top).rectangle((0, 0, S, u * (y0 + h * 0.5)), fill=255)
+            _cub_paint(layer, ImageChops.multiply(e, top), (150, 140, 230), 200)
+        if tilt:
+            layer = layer.rotate(tilt, resample=Image.BICUBIC, center=(cx, cy))
+            sm = sm.rotate(tilt, resample=Image.BICUBIC, center=(cx, cy))
+        if full:  # the frames light up the tile a little, and the strip casts a soft shadow
+            halo = sm.filter(ImageFilter.GaussianBlur(u * 4))
+            _cub_paint(img, ImageChops.multiply(halo, tmask), (120, 110, 250), 110)
+            shd = ImageChops.offset(sm.filter(ImageFilter.GaussianBlur(u * 1.4)), 0, round(u * 1.4))
+            _cub_paint(img, shd, (6, 4, 20), 210)
+        img.alpha_composite(layer)
+        for (px_, py_, pr) in L.get("paws", ()):
+            m = ell(px_, py_, pr, pr * 0.86)
+            if full:
+                shd = ImageChops.offset(m.filter(ImageFilter.GaussianBlur(u * 0.9)), round(u * 0.3), round(u * 1.1))
+                _cub_paint(img, shd, (14, 8, 30), 160)
+                _cub_paint(img, m, _cub_radial(S, _CUB_LIGHT, _CUB_MID, u * (px_ - 2.4), u * (py_ - 3), u * pr * 2.1))
+                # two little toe creases
+                t = _cub_mask(S)
+                dt = ImageDraw.Draw(t)
+                w = max(2, round(u * 0.6))
+                for dx in (-pr * 0.3, pr * 0.3):
+                    dt.line([(u * (px_ + dx), u * (py_ + pr * 0.25)), (u * (px_ + dx), u * (py_ + pr * 0.72))],
+                            fill=255, width=w)
+                _cub_paint(img, ImageChops.multiply(t, m), _CUB_DARK, 150)
+            else:  # a touch darker than the head, with a dark seam, so paws don't melt into the chin
+                ring = ell(px_, py_ - 0.25, pr + 0.55, pr * 0.86 + 0.55)
+                _cub_paint(img, ring, (24, 16, 46), 200)
+                _cub_paint(img, m, _CUB_MID)
+    img = img.resize((px, px), Image.LANCZOS)
     return img
+
+
+LOGO_FILE = os.path.join(PROJECT_DIR, "assets", "icon.png")  # draw_cub(256), written by build_icon_file
+_LOGO_MASTER = []
+
+
+def make_logo(px, scale=2):
+    """The app logo at px*scale pixels. Big sizes come from the drawn 256 px icon (drawing the cub takes a while,
+    and the window should appear fast); small ones, and a missing or unreadable file, are drawn here."""
+    out = px * scale
+    if out >= 44 and out <= 256:
+        if not _LOGO_MASTER:
+            try:
+                im = Image.open(LOGO_FILE)
+                im.load()
+                _LOGO_MASTER.append(im.convert("RGBA") if im.size == (256, 256) else None)
+            except (OSError, ValueError):
+                _LOGO_MASTER.append(None)
+        if _LOGO_MASTER[0] is not None:
+            return _LOGO_MASTER[0].resize((out, out), Image.LANCZOS)
+    return draw_cub(out)
 
 
 def glow_logo(px, mode):
@@ -725,11 +991,12 @@ def glow_logo(px, mode):
 
 
 def build_icon_file(path):
-    """Write a multi-size Windows .ico with each size drawn separately so small sizes stay crisp."""
+    """Write the multi-size Windows .ico (each size drawn on its own so small sizes stay crisp) and icon.png."""
     sizes = [16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 128, 256]  # exact fits for 100-200% scaling
-    imgs = [make_logo(s, scale=1) for s in sizes]
+    imgs = [draw_cub(s) for s in sizes]
     os.makedirs(os.path.dirname(path), exist_ok=True)
     imgs[-1].save(path, format="ICO", sizes=[(s, s) for s in sizes], append_images=imgs[:-1])
+    imgs[-1].save(os.path.join(os.path.dirname(path), "icon.png"))  # the in-app logo and the README use this
 
 
 # ----------------------------------------------------------------------- job
