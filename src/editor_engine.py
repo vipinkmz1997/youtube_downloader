@@ -22,8 +22,9 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 ASPECTS = {"Original": None, "16:9": (16, 9), "9:16": (9, 16), "1:1": (1, 1), "4:5": (4, 5)}
 EXPORT_FORMATS = ["MP4", "WEBM", "GIF", "MP3"]
 QUALITY = {
-    "MP4": ["Same as original", "1080p", "720p", "480p"],
-    "WEBM": ["Same as original", "1080p", "720p", "480p"],
+    "MP4": ["Same as original", "1080p", "720p", "480p", "Under 10 MB", "Under 25 MB", "Under 50 MB", "Under 100 MB"],
+    "WEBM": ["Same as original", "1080p", "720p", "480p", "Under 10 MB", "Under 25 MB", "Under 50 MB",
+             "Under 100 MB"],
     "GIF": ["Large (640 px wide)", "Medium (480 px wide)", "Small (320 px wide)"],
     "MP3": ["320 kbps", "192 kbps", "128 kbps"],
 }
@@ -179,6 +180,7 @@ def new_edit(info):
         "audio": [{"mute": False, "clips": []}],
         "aspect": "Original", "cx": 0.5, "cy": 0.5, "rotate": 0, "mirror": False,
         "speed": 1.0, "volume": 1.0, "mute": False, "music_volume": 1.0, "fade_in": False, "fade_out": False,
+        "duck": False,  # lower added music while the video's own sound plays
         "brightness": 0, "contrast": 0, "saturation": 0,
         # subtitles: None, or {"name", "cues": [[start, end, text], ...] in the original file's time,
         # "mode": one of SUB_MODES, "size": one of SUB_SIZES, "offset": seconds}
@@ -274,6 +276,17 @@ def remove_track(edit, t):
     return True
 
 
+def _clip_afades(c, start, length):
+    """Fade filters for a clip's own fade in / fade out (seconds on the timeline)."""
+    f = []
+    fin, fout = min(float(c.get("fin", 0)), length / 2), min(float(c.get("fout", 0)), length / 2)
+    if fin > 0.01:
+        f.append(f"afade=t=in:st={start:.3f}:d={fin:.3f}")
+    if fout > 0.01:
+        f.append(f"afade=t=out:st={start + length - fout:.3f}:d={fout:.3f}")
+    return "".join("," + x for x in f)
+
+
 def clip_has_sound(info, c):
     return c.get("has_audio", info["has_audio"]) and not c.get("muted")
 
@@ -321,15 +334,38 @@ def clip_at(edit, T, t="v"):
     return None
 
 
+PIP_SIZES = {"Small": 0.25, "Medium": 0.35, "Large": 0.5}
+PIP_SPOTS = {"Top left": (0.2, 0.2), "Top right": (0.8, 0.2), "Bottom left": (0.2, 0.8), "Bottom right": (0.8, 0.8)}
+
+
+def new_pip():
+    return {"scale": PIP_SIZES["Medium"], "x": 0.78, "y": 0.75}
+
+
 def frame_at(info, edit, T):
-    """(file, time in that file) of the picture showing at timeline time T: the clip on the highest
-    video track there. None when every video track has a gap at T."""
+    """(file, time in that file) of the full-size picture showing at timeline time T: the clip on the highest
+    video track there that isn't a picture-in-picture. None when there is only a gap."""
     for k in reversed(video_keys(edit)):
         i = clip_at(edit, T, k)
-        if i is not None:
+        if i is not None and not track(edit, k)[i].get("pip"):
             c = track(edit, k)[i]
             return c.get("path", info["path"]), min(c["a"] + (T - c["at"]) * edit["speed"], c["b"])
     return None
+
+
+def pips_at(info, edit, T):
+    """[(track, clip index, file, time in that file)] of picture-in-picture clips showing at T, bottom first
+    (only those above the full-size picture)."""
+    out = []
+    for k in reversed(video_keys(edit)):
+        i = clip_at(edit, T, k)
+        if i is None:
+            continue
+        c = track(edit, k)[i]
+        if not c.get("pip"):
+            break
+        out.append((k, i, c.get("path", info["path"]), min(c["a"] + (T - c["at"]) * edit["speed"], c["b"])))
+    return out[::-1]
 
 
 def source_time(edit, T):
@@ -484,7 +520,8 @@ def is_fast(info, edit):
         return False
     c = edit["clips"][0]
     burned = edit.get("subs") and edit["subs"].get("mode") != SUB_MODES[1]  # a subtitle track can be added as is
-    if burned or edit.get("texts") or c.get("muted") or c.get("path", info["path"]) != info["path"] \
+    if burned or edit.get("texts") or c.get("muted") or c.get("vol", 1.0) != 1.0 or c.get("fin") or c.get("fout") \
+            or c.get("muted") or c.get("path", info["path"]) != info["path"] \
             or any(ln["clips"] for ln in edit.get("vtracks", [])):
         return False
     start = ranges[0][0]
@@ -520,11 +557,45 @@ def output_path(info, edit, taken=()):
     return path
 
 
+def size_limit(edit):
+    """Bytes the export must stay under ("Under 25 MB" quality), or None."""
+    m = re.match(r"Under (\d+) MB", edit.get("quality", ""))
+    return int(m.group(1)) * 1024 * 1024 if m and edit["format"] in ("MP4", "WEBM") else None
+
+
+def _natural_vrate(info, w, h, fmt):
+    """Video bits per second a normal export of this size would use."""
+    short = min(w, h)
+    ref = next(b for s, b in ((2000, 20e6), (1400, 10e6), (1000, 5e6), (700, 2.5e6), (450, 1.2e6), (0, 0.7e6))
+               if short >= s)
+    src_v = max(info["bitrate"] - 160e3, 0)
+    src_px = max(info["width"] * info["height"], 1)
+    v = min(ref, src_v * (w * h) / src_px) if src_v else ref
+    return v * (0.75 if fmt == "WEBM" else 1.0)
+
+
+def size_rates(info, edit):
+    """(video bits/s, audio bits/s, short side to scale to or None) for a size-limited export."""
+    limit = size_limit(edit)
+    d = max(output_duration(edit), 0.5)
+    a = (96e3 if edit["format"] == "WEBM" else 128e3) if has_sound(info, edit) else 0
+    room = 0.92 if edit["format"] == "MP4" else 0.75  # the WEBM encoder overshoots more
+    v = max(limit * 8 * room / d - a, 120e3)
+    cap = next((s for rate, s in ((2.2e6, 1080), (1.1e6, 720), (0.5e6, 480), (0, 360)) if v >= rate), 360)
+    return v, a, cap
+
+
 def _target_box(info, edit):
     """Final picture size (w, h) after crop and quality."""
     c = crop_rect(info, edit)
     w, h = (c[2], c[3]) if c else display_size(info, edit)
     q = edit["quality"]
+    if size_limit(edit):  # small enough to look sharp at the bit rate the size allows
+        n = size_rates(info, edit)[2]
+        short = min(w, h)
+        if short > n:
+            w, h = w * n / short, h * n / short
+        return max(2, int(w) // 2 * 2), max(2, int(h) // 2 * 2)
     if edit["format"] == "GIF":
         tw = int(re.search(r"\d+", q).group())
         if w > tw:
@@ -547,15 +618,11 @@ def estimate_size(info, edit):
     w, h = _target_box(info, edit)
     if fmt == "GIF":
         return w * h * GIF_FPS * d * 0.06
-    short = min(w, h)
-    ref = next(b for s, b in ((2000, 20e6), (1400, 10e6), (1000, 5e6), (700, 2.5e6), (450, 1.2e6), (0, 0.7e6))
-               if short >= s)
-    src_v = max(info["bitrate"] - 160e3, 0)
-    src_px = max(info["width"] * info["height"], 1)
-    v = min(ref, src_v * (w * h) / src_px) if src_v else ref
-    if fmt == "WEBM":
-        v *= 0.75
+    v = _natural_vrate(info, w, h, fmt)
     a = 160e3 if has_sound(info, edit) else 0
+    if size_limit(edit):
+        sv, sa, _ = size_rates(info, edit)
+        v, a = min(v, sv), sa
     return (v + a) / 8 * d
 
 
@@ -911,8 +978,10 @@ def build_command(info, edit, out, preview=None, box=(960, 640)):
                 if snd:
                     tempo = "," + ",".join(_atempo(sp)) if sp != 1.0 else ""
                     delay = f",adelay={int(round(pre * 1000))}:all=1" if pre > 0.001 else ""
+                    own = (f",volume={float(c.get('vol', 1.0)):.2f}" if c.get("vol", 1.0) != 1.0 else "") + \
+                        _clip_afades(c, ext_in[j], L)
                     g.append(f"[{idx}:{ai}]atrim=duration={full:.3f},asetpts=PTS-STARTPTS{tempo},{AFMT}{delay},"
-                             f"apad=whole_dur={Lx:.3f},atrim=end={Lx:.3f}[a{j}]")
+                             f"apad=whole_dur={Lx:.3f},atrim=end={Lx:.3f}{own}[a{j}]")
                 else:
                     g.append(f"anullsrc=r={AUDIO_RATE}:cl={AUDIO_LAYOUT},atrim=duration={Lx:.3f},{AFMT}[a{j}]")
             lens.append(Lx)
@@ -961,12 +1030,22 @@ def build_command(info, edit, out, preview=None, box=(960, 640)):
             idx = add_input(c.get("path", info["path"]), c["a"], src)
             if want_v:
                 at, end = c["at"], c["at"] + src / sp
-                g.append(f"[{idx}:{vi}]trim=duration={src:.3f},setpts={pts}+{at:.3f}/TB,{fit},format=yuv420p[o{n}]")
-                g.append(f"{base}[o{n}]overlay=eof_action=pass:enable='between(t,{at:.3f},{end:.3f})'[ov{n}]")
+                pip = c.get("pip")
+                if pip:  # a smaller picture placed over the one below
+                    sc = float(pip.get("scale", 0.35))
+                    size = (f"scale={max(2, int(W * sc) // 2 * 2)}:{max(2, int(H * sc) // 2 * 2)}"
+                            f":force_original_aspect_ratio=decrease,setsar=1")
+                    px, py = float(pip.get("x", 0.78)), float(pip.get("y", 0.75))
+                    where = (f":x='min(max(main_w*{px:.4f}-overlay_w/2,0),main_w-overlay_w)'"
+                             f":y='min(max(main_h*{py:.4f}-overlay_h/2,0),main_h-overlay_h)'")
+                else:
+                    size, where = fit, ""
+                g.append(f"[{idx}:{vi}]trim=duration={src:.3f},setpts={pts}+{at:.3f}/TB,{size},format=yuv420p[o{n}]")
+                g.append(f"{base}[o{n}]overlay=eof_action=pass{where}:enable='between(t,{at:.3f},{end:.3f})'[ov{n}]")
                 base = f"[ov{n}]"
                 n += 1
             if snd:
-                sounds.append((idx, ai, src, c["at"], sp, edit["volume"]))
+                sounds.append((idx, ai, src, c["at"], sp, edit["volume"] * float(c.get("vol", 1.0)), c, "voice"))
 
     # audio tracks
     for _, c in all_sound_clips(edit, True):
@@ -974,8 +1053,9 @@ def build_command(info, edit, out, preview=None, box=(960, 640)):
         if not allow_a or src < 0.05:
             continue
         idx = add_input(c["path"], c["a"], src)
-        sounds.append((idx, c.get("ai"), src, c["at"], c.get("speed", 1.0),
-                       edit["volume"] if c.get("video_sound") else edit["music_volume"]))
+        vol = (edit["volume"] if c.get("video_sound") else edit["music_volume"]) * float(c.get("vol", 1.0))
+        sounds.append((idx, c.get("ai"), src, c["at"], c.get("speed", 1.0), vol, c,
+                       "voice" if c.get("video_sound") else "music"))
     want_a = main_snd or bool(sounds)
 
     maps = []
@@ -1015,12 +1095,26 @@ def build_command(info, edit, out, preview=None, box=(960, 640)):
         if main_snd:
             g.append(f"[vca]volume={edit['volume']:.2f}[vsnd]")
             parts.append("[vsnd]")
-        for j, (idx, ai, src, at, spd, vol) in enumerate(sounds):
+        music = []
+        for j, (idx, ai, src, at, spd, vol, c, kind) in enumerate(sounds):
             stream = f"{idx}:{ai}" if ai is not None else f"{idx}:a:0"
             tempo = "".join("," + x for x in _atempo(spd)) if spd != 1.0 else ""
-            g.append(f"[{stream}]atrim=duration={src:.3f},asetpts=PTS-STARTPTS{tempo},{AFMT},volume={vol:.2f},"
+            fades = _clip_afades(c, 0.0, src / spd)
+            g.append(f"[{stream}]atrim=duration={src:.3f},asetpts=PTS-STARTPTS{tempo},{AFMT},volume={vol:.2f}{fades},"
                      f"adelay={int(round(at * 1000))}:all=1[m{j}]")
-            parts.append(f"[m{j}]")
+            (music if kind == "music" else parts).append(f"[m{j}]")
+        if music and parts and edit.get("duck"):
+            # music gets quieter while the video's own sound (people talking) is playing
+            vmix = "".join(parts) + (f"amix=inputs={len(parts)}:duration=longest:normalize=0" if len(parts) > 1
+                                     else "anull")
+            mmix = "".join(music) + (f"amix=inputs={len(music)}:duration=longest:normalize=0" if len(music) > 1
+                                     else "anull")
+            g.append(f"{vmix},asplit=2[voice][key]")
+            g.append(f"{mmix}[mus]")
+            g.append("[mus][key]sidechaincompress=threshold=0.02:ratio=6:attack=40:release=600:makeup=1[ducked]")
+            parts = ["[voice]", "[ducked]"]
+        else:
+            parts += music
         mix = "".join(parts) + (f"amix=inputs={len(parts)}:duration=longest:normalize=0," if len(parts) > 1
                                 else "anull,")
         tail = [f"apad=whole_dur={out_dur:.3f}", f"atrim=end={out_dur:.3f}"] + _fades(edit, out_dur)
@@ -1040,16 +1134,23 @@ def build_command(info, edit, out, preview=None, box=(960, 640)):
         return cmd + ["-c:a", "pcm_s16le", "-f", "nut", "-"], out_dur
     if fmt == "PNG":
         return cmd + ["-frames:v", "1", "-update", "1", out], out_dur
+    limit = size_limit(edit) if want_v else None
+    if limit:  # aim at a bit rate that keeps the file under the size, without going above a normal export's
+        sv, sa, _ = size_rates(info, edit)
+        tw, th = _target_box(info, edit)
+        vr = int(min(sv, _natural_vrate(info, tw, th, fmt) * 1.2))
+        peak = 1.25 if fmt == "MP4" else 1.0
+        rate = ["-b:v", str(vr), "-maxrate", str(int(vr * peak)), "-bufsize", str(int(vr * 2 * peak))]
     if fmt == "MP4":
-        cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]
+        cmd += ["-c:v", "libx264", "-preset", "veryfast"] + (rate if limit else ["-crf", "20"])
         if want_a:
-            cmd += ["-c:a", "aac", "-b:a", "192k"]
+            cmd += ["-c:a", "aac", "-b:a", f"{int(sa / 1000)}k" if limit else "192k"]
         cmd += ["-movflags", "+faststart"]
     elif fmt == "WEBM":
-        cmd += ["-c:v", "libvpx-vp9", "-crf", "32", "-b:v", "0", "-row-mt", "1", "-deadline", "good",
-                "-cpu-used", "4"]
+        cmd += ["-c:v", "libvpx-vp9"] + (rate if limit else ["-crf", "32", "-b:v", "0"]) + \
+            ["-row-mt", "1", "-deadline", "good", "-cpu-used", "4"]
         if want_a:
-            cmd += ["-c:a", "libopus", "-b:a", "128k"]
+            cmd += ["-c:a", "libopus", "-b:a", f"{int(sa / 1000)}k" if limit else "128k"]
     elif fmt == "GIF":
         cmd += ["-loop", "0"]
     elif fmt == "MP3":

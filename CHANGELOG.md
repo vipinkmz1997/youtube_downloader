@@ -15,6 +15,18 @@
   after it). Drag a selected clip's edges to trim it
 - **Add audio** (the + on the audio track): music or any sound file, with its waveform. Move, trim, split and
   delete it like a video clip, with its own volume
+- **Faster:** the window opens about twice as fast (the download engine loads in the background and the
+  Editor, History and Settings pages are built just after the window appears), and the editor redraws about
+  ten times faster, so scrubbing, dragging and trimming stay smooth with many clips
+- **Picture in picture:** right-click a clip on Video 2 or higher and choose Picture in picture; pick a size and
+  corner, or drag it on the preview and scroll on it to resize
+- **Clip volume and fades:** select a clip with sound to set its own volume, fade in and fade out in the new
+  Selected clip card; fades show on the timeline
+- **Lower music when people talk:** added music dips automatically while the video's own sound plays
+- **Fit under a size:** MP4 and WEBM exports can aim for under 10, 25, 50 or 100 MB, picking a sensible
+  picture size for the length
+- **Presets** in the Export card: Shorts / Reels / TikTok (9:16), Square post, Widescreen, Small file, Tiny
+  file and Sound only
 - **Transitions:** every cut between touching clips on Video 1 shows a small badge; click it (or right-click the
   clip after the cut) to pick Crossfade, Fade to black, Fade to white, Slide, Wipe, Zoom or Circle, a length of
   0.5, 1 or 2 seconds, or use it on every cut. The sound crossfades too, and the video keeps its length
