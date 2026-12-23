@@ -10,7 +10,7 @@ parallel downloads, history, clipboard detection, batch links, themes and more.
 Only download videos you own or have permission to download.
 """
 
-__version__ = "2.0.0"
+__version__ = "3.0.0"
 
 import io
 import json
@@ -37,7 +37,7 @@ DATA_DIR = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"
 
 try:
     import customtkinter as ctk
-    from PIL import Image, ImageDraw, ImageTk
+    from PIL import Image, ImageDraw, ImageFilter, ImageTk
     import importlib.util
     if importlib.util.find_spec("yt_dlp") is None:
         raise ImportError("No module named 'yt_dlp'")
@@ -226,36 +226,139 @@ YT_RE = re.compile(r"(https?://)?(www\.|m\.|music\.)?(youtube\.com/(watch\?|shor
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
 # design tokens: (light, dark)
-BG = ("#F4F5F7", "#0C0E12")
-SIDEBAR = ("#FBFBFC", "#101217")
-CARD = ("#FFFFFF", "#14171D")
-BORDER = ("#E6E8EC", "#20242C")
-BORDER_STRONG = ("#CDD2DA", "#343A46")
-INPUT = ("#F2F3F6", "#1A1D24")
-INPUT_BORDER = ("#E1E4EA", "#262B34")
-HOVER = ("#ECEEF2", "#1D2128")
-SEG_SEL = ("#FFFFFF", "#2A2F3A")
-TRACK = ("#E8EAEE", "#22262E")
-SWITCH_OFF = ("#D5D9E0", "#2E333D")
-SCROLL = ("#D3D7DE", "#2A2F38")
-TEXT = ("#0E1116", "#ECEEF2")
-TEXT2 = ("#344054", "#C4C9D2")
-MUTED = ("#667085", "#8B93A1")
-FAINT = ("#98A2B3", "#5B6372")
-ACCENT = ("#5B57E8", "#7A76FF")
-ACCENT_HOVER = ("#4C48D6", "#6965EE")
-ACCENT_SOFT = ("#EEEDFD", "#1E1D38")
-ACCENT_SOFT_HOVER = ("#E2E0FC", "#272552")
-ACCENT_TEXT = ("#4A46D4", "#A3A0FF")
-GREEN = ("#0E9F6E", "#34D399")
-GREEN_SOFT = ("#E6F6EF", "#10241C")
-RED = ("#D92D20", "#F97066")
-RED_SOFT = ("#FDECEA", "#2A1517")
-AMBER = ("#B54708", "#FDB022")
-AMBER_SOFT = ("#FEF3E2", "#2A2010")
-TOAST_BG = ("#14161B", "#F4F5F7")
-TOAST_FG = ("#FFFFFF", "#0E1116")
-PREVIEW_BG = "#0B0D11"
+# "Aurora": a calm deep-space canvas lit by two lights. Cyan marks where you are and what's selected (navigation,
+# focus, selection, progress, the playhead); violet marks the one main action on each screen. Teal marks sound,
+# amber marks subtitles, so each colour means one thing everywhere. The light theme is the same sky at dawn:
+# a pale lavender-white canvas, white cards, deep indigo ink, the same two lights deepened for contrast.
+BG = ("#F3F4FB", "#070A14")
+CARD = ("#FFFFFF", "#0E1426")
+RAISED = ("#FFFFFF", "#111729")
+BORDER = ("#E4E6F3", "#19213B")
+BORDER_STRONG = ("#CDD1E6", "#2A3560")
+INPUT = ("#F1F2FA", "#131A30")
+INPUT_BORDER = ("#DCDFEF", "#222B4A")
+HOVER = ("#E9EBF8", "#1A2240")
+TRACK = ("#E3E5F3", "#1C2442")
+SWITCH_OFF = ("#E3E5F3", "#1C2442")
+SEG_BG = ("#ECEDF8", "#131A30")
+SEG_SEL = ("#D5F5FB", "#173A4C")
+SEG_TEXT = ("#0E6A80", "#7EEBFA")
+SCROLL = ("#D3D6EA", "#252E50")
+TEXT = ("#12153A", "#EEF2FF")
+TEXT2 = ("#2F3462", "#C3CAE6")
+MUTED = ("#585E86", "#8A93B5")
+FAINT = ("#767C9F", "#6E7899")
+ACCENT = ("#06B6D4", "#22D3EE")  # cyan: selection, focus, progress, playhead
+ACCENT_HOVER = ("#0EA5C4", "#4FE0F5")
+ACCENT_SOFT = ("#DDF7FC", "#10293A")
+ACCENT_SOFT_HOVER = ("#CBF1F9", "#15354A")
+ACCENT_TEXT = ("#0E6A80", "#67E8F9")
+ACCENT_LINE = ("#0891B2", "#22D3EE")  # cyan strokes drawn on light or dark surfaces
+ON_ACCENT = ("#032B33", "#03222A")
+VIOLET = ("#7C3AED", "#A78BFA")  # violet: the main action on each screen
+VIOLET_HOVER = ("#6D28D9", "#B9A3FC")
+VIOLET_SOFT = ("#F0EBFF", "#1E1A40")
+VIOLET_SOFT_HOVER = ("#E6DEFF", "#28224F")
+VIOLET_TEXT = ("#6232D0", "#C4B5FD")
+ON_VIOLET = ("#FFFFFF", "#1A0F3D")
+GREEN = ("#047857", "#34D399")
+GREEN_SOFT = ("#E2F6EE", "#0D2A26")
+RED = ("#D61F45", "#FB7185")
+RED_SOFT = ("#FDE8EE", "#2E1424")
+AMBER = ("#A84E06", "#FBBF24")
+AMBER_SOFT = ("#FDF1DF", "#2B2216")
+AUDIO = ("#0D9488", "#2DD4BF")
+AUDIO_SOFT = ("#DDF4F1", "#0C2A2E")
+AUDIO_TEXT = ("#0F6B64", "#5EEAD4")
+POPUP = ("#FFFFFF", "#111830")
+CAPSULE = ("#FFFFFF", "#0F1529")
+OPEN_EDGE = ("#A5E8F3", "#1E5A6B")  # the rim of an open tool section: a quiet line of cyan light
+TOAST_BG = ("#141838", "#EEF2FF")
+TOAST_FG = ("#FFFFFF", "#0E1230")
+TIP_BG = ("#141838", "#1B2340")
+STAGE = ("#0B0F1E", "#04060D")
+STAGE_BORDER = ("#0B0F1E", "#151C33")
+PLAYHEAD = ("#0891B2", "#22D3EE")
+PREVIEW_BG = "#04060D"
+# the two aurora lights as RGB, per theme (light, dark)
+GLOW_CYAN = ((34, 211, 238), (34, 211, 238))
+GLOW_VIOLET = ((167, 139, 250), (139, 92, 246))
+_ARROW_FONTS = {}
+ICON_FONT = None  # "Segoe Fluent Icons" (Windows 11) or "Segoe MDL2 Assets" (Windows 10), when present
+
+
+def _style_widgets():
+    """Small changes to CustomTkinter's drawing so its controls match the app:
+    a thin, tinted chevron on dropdowns, and the chosen segment of a segmented control in the selection colour."""
+    try:
+        from customtkinter.windows.widgets.core_rendering import DrawEngine as DE
+        from customtkinter import CTkOptionMenu, CTkSegmentedButton
+    except ImportError:
+        return
+
+    def draw_dropdown_arrow(self, x, y, size):
+        x, y = round(x), round(y)
+        new = not self._canvas.find_withtag("dropdown_arrow")
+        if ICON_FONT:
+            px = -max(10, round(size * 0.95))
+            font = _ARROW_FONTS.get(px)
+            if font is None:  # one font object per size, shared by every dropdown
+                font = _ARROW_FONTS[px] = tkfont.Font(family=ICON_FONT, size=px)
+            if new:  # (created with its font, so Windows never hunts other fonts for the glyph)
+                self._canvas.create_text(0, 0, text="\ue70d", tags="dropdown_arrow", anchor="center", font=font)
+                self._canvas.tag_raise("dropdown_arrow")
+            else:
+                self._canvas.itemconfigure("dropdown_arrow", font=font)
+            self._canvas.coords("dropdown_arrow", x, y + 1)
+        else:
+            if new:
+                self._canvas.create_line(0, 0, 0, 0, tags="dropdown_arrow", joinstyle="round", capstyle="round")
+                self._canvas.tag_raise("dropdown_arrow")
+            s = size * 0.36
+            self._canvas.itemconfigure("dropdown_arrow", width=max(1.5, size / 7))
+            self._canvas.coords("dropdown_arrow", x - s, y - s / 2, x, y + s / 2, x + s, y - s / 2)
+        return new
+
+    DE.draw_dropdown_arrow = draw_dropdown_arrow
+    base_draw = CTkOptionMenu._draw
+
+    def option_draw(self, no_color_updates=False):
+        base_draw(self, no_color_updates)
+        col = FAINT if self._state == "disabled" else MUTED
+        self._canvas.itemconfig("dropdown_arrow", fill=self._apply_appearance_mode(col))
+
+    CTkOptionMenu._draw = option_draw
+
+    def unselect(self, value):
+        if value in self._buttons_dict:
+            self._buttons_dict[value].configure(fg_color=self._sb_unselected_color,
+                                                hover_color=self._sb_unselected_hover_color, text_color=MUTED)
+
+    def select(self, value):
+        if self._current_value is not None and self._current_value != "":
+            unselect(self, self._current_value)
+        self._current_value = value
+        self._buttons_dict[value].configure(fg_color=self._sb_selected_color,
+                                            hover_color=self._sb_selected_hover_color, text_color=SEG_TEXT)
+
+    CTkSegmentedButton._unselect_button_by_value = unselect
+    CTkSegmentedButton._select_button_by_value = select
+    base_create = CTkSegmentedButton._create_button
+
+    def create(self, index, value):
+        b = base_create(self, index, value)
+        # glyph-based corners: the ends of the control round off cleanly at 125% and 150% scaling
+        for w in (self, b):
+            if w._draw_engine.preferred_drawing_method != "font_shapes":
+                w._draw_engine.preferred_drawing_method = "font_shapes"
+                w._draw()
+        b.configure(text_color=MUTED)
+        return b
+
+    CTkSegmentedButton._create_button = create
+
+
+_style_widgets()
 
 
 # ------------------------------------------------------------------- helpers
@@ -530,6 +633,27 @@ def _draw_icon(name, rgba, px):
         d.arc(P((14, 22), (86, 94)), start=0, end=180, fill=255, width=int(20 * k))
         d.rectangle(P((14, 8), (34, 58)), fill=255)
         d.rectangle(P((66, 8), (86, 58)), fill=255)
+    elif name == "sparkle":  # a four-pointed star with a small companion
+        d.polygon(P((44, 6), (53, 35), (82, 44), (53, 53), (44, 82), (35, 53), (6, 44), (35, 35)), fill=255)
+        d.polygon(P((80, 62), (84, 74), (96, 78), (84, 82), (80, 94), (76, 82), (64, 78), (76, 74)), fill=255)
+    elif name == "shield":
+        d.polygon(P((50, 6), (88, 20), (86, 52), (50, 94), (14, 52), (12, 20)), outline=255, width=int(9 * k))
+        line([(32, 50), (45, 63), (69, 37)], 9)
+    elif name == "key":
+        d.ellipse(P((6, 30), (46, 70)), outline=255, width=int(9 * k))
+        line([(44, 50), (92, 50)], 9)
+        line([(76, 50), (76, 68)], 9)
+        line([(90, 50), (90, 64)], 9)
+    elif name == "bolt":
+        d.polygon(P((58, 4), (18, 56), (46, 56), (40, 96), (82, 40), (54, 40)), fill=255)
+    elif name == "info":
+        d.ellipse(P((8, 8), (92, 92)), outline=255, width=int(8 * k))
+        line([(50, 46), (50, 72)], 10)
+        d.ellipse(P((44, 24), (56, 36)), fill=255)
+    elif name == "chev_down":
+        line([(18, 36), (50, 66), (82, 36)], 11)
+    elif name == "chev_up":
+        line([(18, 64), (50, 34), (82, 64)], 11)
     elif name == "chev_left":
         line([(64, 14), (30, 50), (64, 86)], 12)
     elif name == "chev_right":
@@ -545,26 +669,51 @@ def _hex_rgba(c):
     return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4)) + (255,)
 
 
+def _gradient(size, tl, tr, bl, br):
+    """A smooth four-corner colour gradient (RGB tuples), as an RGBA image."""
+    corners = Image.new("RGB", (2, 2))
+    corners.putdata([tl, tr, bl, br])
+    return corners.resize(size, Image.BILINEAR).convert("RGBA")
+
+
 def make_logo(px, scale=2):
-    """App logo: white download arrow on an indigo gradient tile. Returned at px*scale pixels."""
+    """App logo: a white download arrow on an aurora tile, cyan light flowing into violet. px*scale pixels."""
     S = 4 * px * scale // 2
-    top, bottom = (124, 116, 255), (79, 70, 229)
-    grad = Image.new("RGBA", (1, S))
-    for y in range(S):
-        t = y / max(1, S - 1)
-        grad.putpixel((0, y), tuple(int(a + (b - a) * t) for a, b in zip(top, bottom)) + (255,))
-    grad = grad.resize((S, S))
+    grad = _gradient((S, S), (30, 198, 236), (90, 142, 248), (118, 108, 247), (166, 92, 246))
+    # a soft band of brighter light across the upper left, like the aurora itself
+    band = Image.new("L", (S // 8 + 1, S // 8 + 1), 0)
+    ImageDraw.Draw(band).ellipse((-S // 16, -S // 20, S // 11, S // 18), fill=120)
+    band = band.filter(ImageFilter.GaussianBlur(S / 64)).resize((S, S), Image.BILINEAR)
+    grad.alpha_composite(Image.merge("RGBA", (*[Image.new("L", (S, S), 255)] * 3, band)))
     mask = Image.new("L", (S, S), 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, S - 1, S - 1), radius=S * 0.24, fill=255)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, S - 1, S - 1), radius=S * 0.3, fill=255)
     img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     img.paste(grad, (0, 0), mask)
     out = px * scale
     img = img.resize((out, out), Image.LANCZOS)
-    ratio = 0.74 if px * scale <= 24 else 0.66 if px * scale <= 48 else 0.6  # bolder when tiny
+    ratio = 0.72 if out <= 24 else 0.64 if out <= 48 else 0.58  # bolder when tiny
     arrow = _draw_icon("download", (255, 255, 255, 255), max(1, round(px * ratio * scale / 2)))
     off = (out - arrow.width) // 2
     img.alpha_composite(arrow, (off, off))
     return img
+
+
+def glow_logo(px, mode):
+    """The logo with a soft aurora halo around it, for dark and light backgrounds (drawn at 2x)."""
+    m = int(px * 0.55)
+    full = (px + 2 * m) * 2
+    out = Image.new("RGBA", (full, full), (0, 0, 0, 0))
+    halo = Image.new("L", (full // 4, full // 4), 0)
+    q = m * 2 // 4
+    ImageDraw.Draw(halo).rounded_rectangle((q, q + 2, full // 4 - q, full // 4 - q + 2), radius=px // 4,
+                                           fill=150 if mode else 90)
+    halo = halo.filter(ImageFilter.GaussianBlur(m / 4)).resize((full, full), Image.BILINEAR)
+    tint = _gradient((full, full), GLOW_CYAN[mode], GLOW_CYAN[mode], GLOW_VIOLET[mode], GLOW_VIOLET[mode])
+    tint.putalpha(halo)
+    out.alpha_composite(tint)
+    logo = make_logo(px, 2)
+    out.alpha_composite(logo, (2 * m, 2 * m))
+    return out
 
 
 def build_icon_file(path):
@@ -752,36 +901,36 @@ def pick_font(families, *names):
 def write_theme(body_font):
     """Build the app's colour theme on top of CustomTkinter's built-in one."""
     t = load_json(os.path.join(os.path.dirname(ctk.__file__), "assets", "themes", "blue.json"), {})
-    L, W = list, ["#FFFFFF", "#FFFFFF"]
+    L = list
     t["CTk"]["fg_color"] = L(BG)
     t["CTkToplevel"]["fg_color"] = L(BG)
-    t["CTkFrame"].update(corner_radius=14, border_width=0, fg_color=L(CARD), top_fg_color=L(INPUT),
+    t["CTkFrame"].update(corner_radius=16, border_width=0, fg_color=L(CARD), top_fg_color=L(INPUT),
                          border_color=L(BORDER))
-    t["CTkButton"].update(corner_radius=10, border_width=0, fg_color=L(ACCENT), hover_color=L(ACCENT_HOVER),
-                          border_color=L(BORDER), text_color=W, text_color_disabled=L(FAINT))
+    t["CTkButton"].update(corner_radius=10, border_width=0, fg_color=L(VIOLET), hover_color=L(VIOLET_HOVER),
+                          border_color=L(BORDER), text_color=L(ON_VIOLET), text_color_disabled=L(FAINT))
     t["CTkLabel"].update(text_color=L(TEXT))
     t["CTkEntry"].update(corner_radius=10, border_width=1, fg_color=L(INPUT), border_color=L(INPUT_BORDER),
                          text_color=L(TEXT), placeholder_text_color=L(FAINT))
     t["CTkCheckBox"].update(corner_radius=6, border_width=2, fg_color=L(ACCENT), border_color=L(BORDER_STRONG),
-                            hover_color=L(ACCENT_HOVER), checkmark_color=W, text_color=L(TEXT))
-    t["CTkSwitch"].update(border_width=3, fg_color=L(SWITCH_OFF), progress_color=L(ACCENT), button_color=W,
-                          button_hover_color=W, text_color=L(TEXT))
+                            hover_color=L(ACCENT_HOVER), checkmark_color=L(ON_ACCENT), text_color=L(TEXT))
+    t["CTkSwitch"].update(border_width=2, fg_color=L(SWITCH_OFF), progress_color=L(ACCENT), button_color=L(MUTED),
+                          button_hover_color=L(TEXT2), text_color=L(TEXT))
     t["CTkProgressBar"].update(fg_color=L(TRACK), progress_color=L(ACCENT))
     t["CTkOptionMenu"].update(corner_radius=10, fg_color=L(INPUT), button_color=L(INPUT),
                               button_hover_color=L(HOVER), text_color=L(TEXT), text_color_disabled=L(FAINT))
     t["CTkComboBox"].update(corner_radius=10, border_width=1, fg_color=L(INPUT), border_color=L(INPUT_BORDER),
                             button_color=L(INPUT_BORDER), button_hover_color=L(BORDER_STRONG), text_color=L(TEXT))
-    t["CTkSlider"].update(fg_color=L(TRACK), progress_color=L(ACCENT), button_color=L(ACCENT),
-                          button_hover_color=L(ACCENT_HOVER))
+    t["CTkSlider"].update(fg_color=L(TRACK), progress_color=L(ACCENT_LINE), button_color=L(TEXT),
+                          button_hover_color=L(ACCENT))
     t["CTkScrollbar"].update(button_color=L(SCROLL), button_hover_color=L(FAINT))
-    t["CTkSegmentedButton"].update(corner_radius=10, border_width=3, fg_color=L(INPUT), selected_color=L(SEG_SEL),
-                                   selected_hover_color=L(SEG_SEL), unselected_color=L(INPUT),
-                                   unselected_hover_color=L(HOVER), text_color=L(TEXT), text_color_disabled=L(FAINT))
+    t["CTkSegmentedButton"].update(corner_radius=10, border_width=3, fg_color=L(SEG_BG), selected_color=L(SEG_SEL),
+                                   selected_hover_color=L(SEG_SEL), unselected_color=L(SEG_BG),
+                                   unselected_hover_color=L(HOVER), text_color=L(TEXT2), text_color_disabled=L(FAINT))
     t["CTkTextbox"].update(corner_radius=10, border_width=0, fg_color=L(INPUT), border_color=L(BORDER),
                            text_color=L(TEXT2), scrollbar_button_color=L(SCROLL),
                            scrollbar_button_hover_color=L(FAINT))
     t["CTkScrollableFrame"].update(label_fg_color=L(CARD))
-    t["DropdownMenu"].update(fg_color=L(CARD), hover_color=L(HOVER), text_color=L(TEXT))
+    t["DropdownMenu"].update(fg_color=L(POPUP), hover_color=L(HOVER), text_color=L(TEXT))
     t["CTkFont"]["Windows"] = {"family": body_font, "size": 13, "weight": "normal"}
     path = os.path.join(DATA_DIR, "theme.json")
     save_json(path, t)
@@ -832,8 +981,11 @@ class Tooltip:
         self.tip = tk.Toplevel(self.widget)
         self.tip.overrideredirect(True)
         self.tip.attributes("-topmost", True)
-        tk.Label(self.tip, text=self.text, bg="#1B1E25", fg="#ECEEF2", font=(self.font, 9),
-                 padx=9, pady=4).pack()
+        dark = ctk.get_appearance_mode() == "Dark"
+        bg = TIP_BG[1] if dark else TIP_BG[0]
+        tk.Label(self.tip, text=self.text, bg=bg, fg="#EEF2FF", font=(self.font, 9), padx=11, pady=6,
+                 highlightthickness=1, highlightbackground=BORDER_STRONG[1] if dark else bg,
+                 wraplength=360, justify="left").pack()
         self.tip.update_idletasks()
         x = self.widget.winfo_rootx() + self.widget.winfo_width() // 2 - self.tip.winfo_width() // 2
         y = self.widget.winfo_rooty() + self.widget.winfo_height() + 6
@@ -872,8 +1024,8 @@ class PopupMenu:
             w.attributes("-transparentcolor", self.KEY)
         except tk.TclError:
             pass
-        card = ctk.CTkFrame(w, fg_color=CARD, bg_color=self.KEY, border_color=BORDER_STRONG, border_width=1,
-                            corner_radius=12)
+        card = ctk.CTkFrame(w, fg_color=POPUP, bg_color=self.KEY, border_color=BORDER_STRONG, border_width=1,
+                            corner_radius=14)
         card.pack()
         pad = ctk.CTkFrame(card, fg_color="transparent")
         pad.pack(padx=6, pady=6)
@@ -885,7 +1037,7 @@ class PopupMenu:
                 continue
             on = it.get("enabled", True)
             col = (RED if it.get("danger") else TEXT2) if on else FAINT
-            row = ctk.CTkFrame(pad, fg_color="transparent", corner_radius=8, height=34, width=232)
+            row = ctk.CTkFrame(pad, fg_color="transparent", corner_radius=9, height=34, width=236)
             row.pack(fill="x")
             row.pack_propagate(False)
             ctk.CTkLabel(row, text="", image=app.icon(it["icon"], 15, col) if it.get("icon") else None, width=20
@@ -988,52 +1140,402 @@ class PopupMenu:
         self.win, self.rows, self.hot = None, [], -1
 
 
-class NavItem(ctk.CTkFrame):
-    """Sidebar navigation entry with icon, label, active state and a count badge."""
+def _dark():
+    return 1 if ctk.get_appearance_mode() == "Dark" else 0
 
-    def __init__(self, master, app, text, icon_name, command):
-        super().__init__(master, height=42, corner_radius=10, fg_color="transparent")
-        self.app, self.icon_name, self.command, self.active = app, icon_name, command, False
-        self.grid_propagate(False)
-        self.grid_columnconfigure(1, weight=1)
-        self.grid_rowconfigure(0, weight=1)
-        self.ic = ctk.CTkLabel(self, text="", image=app.icon(icon_name, 18, MUTED), width=22)
-        self.ic.grid(row=0, column=0, padx=(14, 12))
-        self.lbl = ctk.CTkLabel(self, text=text, font=app.F["nav"], text_color=TEXT2, anchor="w")
-        self.lbl.grid(row=0, column=1, sticky="w")
-        self.badge = ctk.CTkLabel(self, text="", font=app.F["caption"], fg_color=ACCENT, text_color="#FFFFFF",
-                                  corner_radius=10, height=20, width=26)
-        for w in (self, self.ic, self.lbl, self.badge):
-            w.bind("<Button-1>", lambda e: self.command())
-            w.bind("<Enter>", self._enter)
-            w.bind("<Leave>", self._leave)
-            w.configure(cursor="hand2")
 
-    def _enter(self, _=None):
-        if not self.active:
-            self.configure(fg_color=HOVER)
+def _rgb(c):
+    c = c.lstrip("#")
+    return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4))
 
-    def _leave(self, _=None):
-        x, y = self.winfo_pointerxy()
-        w = self.winfo_containing(x, y)
-        if w is not None and str(w).startswith(str(self)):
+
+def _mix(a, b, t):
+    """Blend two RGB tuples: t=0 gives a, t=1 gives b."""
+    return tuple(round(x + (y - x) * t) for x, y in zip(a, b))
+
+
+def _pill_mask(w, h, r, box=None, ss=2):
+    """Anti-aliased rounded-rectangle mask of size w x h (box = (x0, y0, x1, y1) inside it)."""
+    x0, y0, x1, y1 = box or (0, 0, w, h)
+    m = Image.new("L", (w * ss, h * ss), 0)
+    ImageDraw.Draw(m).rounded_rectangle((x0 * ss, y0 * ss, x1 * ss - 1, y1 * ss - 1), radius=r * ss, fill=255)
+    return m.resize((w, h), Image.LANCZOS)
+
+
+def _glow(w, h, box, r, blur, alpha, left, right, q=4):
+    """A soft coloured light around box, fading from colour `left` to `right` (drawn small, then scaled up)."""
+    sw, sh = max(1, w // q), max(1, h // q)
+    m = Image.new("L", (sw, sh), 0)
+    x0, y0, x1, y1 = (v / q for v in box)
+    ImageDraw.Draw(m).rounded_rectangle((x0, y0, x1, y1), radius=r / q, fill=alpha)
+    m = m.filter(ImageFilter.GaussianBlur(max(0.5, blur / q))).resize((w, h), Image.BILINEAR)
+    col = _gradient((w, h), left, right, left, right)
+    col.putalpha(m)
+    return col
+
+
+_IMG_CACHE = {}
+
+
+def _cached(key, make):
+    """Pictures drawn once and kept (button faces, glows): rebuilt only when size, state or theme change."""
+    img = _IMG_CACHE.get(key)
+    if img is None:
+        if len(_IMG_CACHE) > 160:
+            _IMG_CACHE.clear()
+        img = _IMG_CACHE[key] = make()
+    return img
+
+
+class GlowButton(tk.Canvas):
+    """The main action of a screen: a violet pill lit from inside, with a soft aurora glow that brightens on
+    hover. Its faces are drawn once per size and theme and then reused, so it costs nothing while idle.
+    Works with the keyboard too (Tab to it, Enter or Space to press), with a cyan focus ring."""
+
+    def __init__(self, master, app, text, command, icon=None, height=48, width=140, bg=CARD, font_size=15,
+                 icon_size=17, margin=10, radius=None, backdrop=None):
+        self.app, self.text, self.command, self.icon_name = app, text, command, icon
+        self.backdrop = backdrop  # optional: () -> (key, picture of what's behind the button), to look see-through
+        self.sf = ctk.ScalingTracker.get_widget_scaling(app)
+        self.m, self.bh, self.bg_pair, self.fs, self.isz = margin, height, bg, font_size, icon_size
+        self.radius = radius
+        self.state, self.hot, self.down, self.focused = "normal", False, False, False
+        sf = self.sf
+        super().__init__(master, highlightthickness=0, bd=0, takefocus=1, cursor="hand2",
+                         width=round((width + 2 * margin) * sf), height=round((height + 2 * margin) * sf),
+                         bg=app._ed_color(bg))
+        self.bind("<Configure>", lambda e: self._draw(), add="+")
+        self.bind("<Enter>", lambda e: self._set(hot=True))
+        self.bind("<Leave>", lambda e: self._set(hot=False, down=False))
+        self.bind("<ButtonPress-1>", lambda e: self._set(down=True))
+        self.bind("<ButtonRelease-1>", self._release)
+        self.bind("<FocusIn>", lambda e: self._set(focused=True))
+        self.bind("<FocusOut>", lambda e: self._set(focused=False))
+        self.bind("<Return>", lambda e: self.invoke())
+        self.bind("<space>", lambda e: self.invoke() or "break")
+        app._themed.append(self)
+
+    def invoke(self):
+        if self.state != "disabled" and self.command:
+            self.command()
+
+    def _release(self, e):
+        inside = 0 <= e.x < self.winfo_width() and 0 <= e.y < self.winfo_height()
+        was = self.down
+        self._set(down=False)
+        if was and inside:
+            self.invoke()
+
+    def _set(self, **kw):
+        old = (self.hot, self.down, self.focused)
+        for k, v in kw.items():
+            setattr(self, k, v)
+        if old != (self.hot, self.down, self.focused):
+            self._draw()
+
+    def configure(self, cnf=None, **kw):
+        changed = False
+        if "text" in kw:
+            self.text, changed = kw.pop("text"), True
+        if "state" in kw:
+            self.state, changed = kw.pop("state"), True
+            super().configure(cursor="hand2" if self.state != "disabled" else "arrow")
+        if "command" in kw:
+            self.command = kw.pop("command")
+        if cnf or kw:
+            super().configure(cnf, **kw)
+        if changed:
+            self._draw()
+
+    config = configure
+
+    def cget(self, key):
+        if key == "text":
+            return self.text
+        if key == "state":
+            return self.state
+        return super().cget(key)
+
+    def retheme(self):
+        super().configure(bg=self.app._ed_color(self.bg_pair))
+        self._draw()
+
+    def _face(self, W, H, mode, look, focus):
+        sf, m = self.sf, round(self.m * self.sf)
+        bh = H - 2 * m
+        r = round((self.radius or self.bh / 2) * sf)
+        box = (m, m, W - m, H - m)
+        bg = _rgb(self.bg_pair[mode])
+        img = Image.new("RGBA", (W, H), bg + (255,))
+        behind = self.backdrop() if self.backdrop else None
+        if behind and behind[1] is not None and behind[1].size == (W, H):
+            img = behind[1].copy()
+        if look == "off":
+            fill = _gradient((W, H), *[_mix(bg, _rgb(BORDER_STRONG[mode]), 0.9)] * 4)
+        else:
+            v = _rgb(VIOLET[mode])
+            hi = _mix(v, (255, 255, 255), 0.22 if mode else 0.12)
+            lo = _mix(v, (88, 80, 236), 0.35)
+            if look == "hot":
+                hi, lo = _mix(hi, (255, 255, 255), 0.12), _mix(lo, (255, 255, 255), 0.1)
+            elif look == "down":
+                hi, lo = _mix(hi, (0, 0, 0), 0.12), _mix(lo, (0, 0, 0), 0.12)
+            glow_a = {"hot": 150 if mode else 110, "down": 40, "rest": 80 if mode else 55}[look]
+            img.alpha_composite(_glow(W, H, (m + 4 * sf, m + 4 * sf, W - m - 4 * sf, H - m + 1 * sf), r, 5.5 * sf,
+                                      glow_a, GLOW_CYAN[mode], GLOW_VIOLET[mode]))
+            fill = _gradient((W, H), hi, _mix(hi, lo, 0.5), _mix(hi, lo, 0.5), lo)
+        img.paste(fill, (0, 0), _pill_mask(W, H, r, box))
+        if look != "off":  # a hairline of light along the top edge
+            sheen = Image.new("RGBA", (W, H), (255, 255, 255, 0))
+            ImageDraw.Draw(sheen).rounded_rectangle((m, m, W - m - 1, m + bh * 0.55), radius=r,
+                                                    fill=(255, 255, 255, 26 if mode else 30))
+            img.alpha_composite(sheen)
+        if focus:
+            ring = Image.new("RGBA", (W, H), _rgb(ACCENT_LINE[mode]) + (255,))
+            outer = _pill_mask(W, H, r + 3 * sf, (m - 3 * sf, m - 3 * sf, W - m + 3 * sf, H - m + 3 * sf))
+            inner = _pill_mask(W, H, r + 1 * sf, (m - 1 * sf, m - 1 * sf, W - m + 1 * sf, H - m + 1 * sf))
+            from PIL import ImageChops
+            img.paste(ring, (0, 0), ImageChops.subtract(outer, inner))
+        return ImageTk.PhotoImage(img)
+
+    def _draw(self):
+        W, H = self.winfo_width(), self.winfo_height()
+        if W < 20 or H < 20:
             return
-        if not self.active:
-            self.configure(fg_color="transparent")
+        mode = _dark()
+        look = "off" if self.state == "disabled" else "down" if self.down else "hot" if self.hot else "rest"
+        behind = self.backdrop()[0] if self.backdrop else None
+        key = ("gb", W, H, mode, look, self.focused, self.bg_pair, self.radius, self.m, behind)
+        face = _cached(key, lambda: self._face(W, H, mode, look, self.focused))
+        self.delete("all")
+        self.create_image(0, 0, image=face, anchor="nw")
+        self._face_ref = face
+        ink = self.app._ed_color(FAINT if look == "off" else ON_VIOLET)
+        font = (self.app.fonts["semi"], -round(self.fs * self.sf))
+        tw = self.app._measure(font, self.text)
+        isz = round(self.isz * self.sf) if self.icon_name else 0
+        gap = round(9 * self.sf) if isz else 0
+        x = (W - tw - isz - gap) / 2
+        cy = H / 2 + (1 if look == "down" else 0)
+        if isz:
+            self.create_image(round(x), round(cy), image=self.app._ed_icon_photo(self.icon_name, isz, ink), anchor="w")
+        self.create_text(round(x + isz + gap), round(cy), text=self.text, fill=ink, font=font, anchor="w")
 
-    def set_active(self, active):
-        self.active = active
-        self.configure(fg_color=ACCENT_SOFT if active else "transparent")
-        self.lbl.configure(text_color=ACCENT_TEXT if active else TEXT2,
-                           font=self.app.F["nav_active"] if active else self.app.F["nav"])
-        self.ic.configure(image=self.app.icon(self.icon_name, 18, ACCENT_TEXT if active else MUTED))
+
+class GlowBar(tk.Canvas):
+    """A progress bar whose filled part glows softly in its colour. Redrawn only when the value moves."""
+
+    def __init__(self, master, app, bg=CARD, height=6):
+        self.app, self.bg_pair, self.h = app, bg, height
+        self.sf = ctk.ScalingTracker.get_widget_scaling(app)
+        self.frac, self.color = 0.0, ACCENT
+        super().__init__(master, highlightthickness=0, bd=0, height=round((height + 10) * self.sf),
+                         bg=app._ed_color(bg))
+        self.bind("<Configure>", lambda e: self._draw(), add="+")
+        app._themed.append(self)
+
+    def set(self, v):
+        v = min(max(float(v), 0.0), 1.0)
+        if abs(v - self.frac) > 0.0005:
+            self.frac = v
+            self._draw()
+
+    def configure(self, cnf=None, **kw):
+        if "progress_color" in kw:
+            c = kw.pop("progress_color")
+            if c != self.color:
+                self.color = c
+                self._draw()
+        if cnf or kw:
+            super().configure(cnf, **kw)
+
+    config = configure
+
+    def retheme(self):
+        super().configure(bg=self.app._ed_color(self.bg_pair))
+        self._draw()
+
+    def _draw(self):
+        W, H = self.winfo_width(), self.winfo_height()
+        if W < 10:
+            return
+        mode, sf = _dark(), self.sf
+        bh = round(self.h * sf)
+        y0 = (H - bh) // 2
+        r = bh / 2
+        fw = max(round(W * self.frac), bh if self.frac > 0 else 0)
+        fw -= fw % 2
+        key = ("bar", W, H, fw, mode, self.color, self.bg_pair)
+
+        def make():
+            bg = _rgb(self.bg_pair[mode])
+            img = Image.new("RGBA", (W, H), bg + (255,))
+            img.paste(Image.new("RGBA", (W, H), _rgb(TRACK[mode]) + (255,)), (0, 0), _pill_mask(W, H, r, (0, y0, W, y0 + bh)))
+            if fw:
+                col = _rgb(self.color[mode])
+                img.alpha_composite(_glow(W, H, (0, y0, fw, y0 + bh), r, 4 * sf, 170 if mode else 90, col, col, q=2))
+                fill = _gradient((W, H), _mix(col, (255, 255, 255), 0.18), col, _mix(col, (255, 255, 255), 0.18), col)
+                img.paste(fill, (0, 0), _pill_mask(W, H, r, (0, y0, fw, y0 + bh)))
+            return ImageTk.PhotoImage(img)
+
+        if getattr(self, "_key", None) != key:
+            self._key, self._ph = key, make()
+            self.delete("all")
+            self.create_image(0, 0, image=self._ph, anchor="nw")
+
+
+class TopBar(tk.Canvas):
+    """The app's header: the logo on the left, a floating pill of pages in the middle (the open page lit in
+    cyan), and the supported-sites link on the right. Everything is drawn on one canvas from cached pictures."""
+
+    ITEMS = (("download", "Download", "download"), ("queue", "Queue", "queue"), ("history", "History", "history"),
+             ("editor", "Editor", "scissors"), ("settings", "Settings", "settings"))
+
+    def __init__(self, master, app):
+        self.app = app
+        self.sf = sf = ctk.ScalingTracker.get_widget_scaling(app)
+        super().__init__(master, highlightthickness=0, bd=0, height=round(82 * sf), bg=app._ed_color(BG))
+        self.active, self.hot, self.badge = "download", None, 0
+        self.hits = []
+        self.bind("<Configure>", lambda e: self.redraw(), add="+")
+        self.bind("<Motion>", self._motion)
+        self.bind("<Leave>", lambda e: self._hover(None))
+        self.bind("<Button-1>", self._click)
+        app._themed.append(self)
+
+    def retheme(self):
+        self.configure(bg=self.app._ed_color(BG))
+        self.redraw()
+
+    def set_active(self, key):
+        if key != self.active:
+            self.active = key
+            self.redraw()
 
     def set_badge(self, n):
-        if n:
-            self.badge.configure(text=str(n))
-            self.badge.grid(row=0, column=2, padx=12)
-        else:
-            self.badge.grid_remove()
+        if n != self.badge:
+            self.badge = n
+            self.redraw()
+
+    def _hover(self, key):
+        if key != self.hot:
+            self.hot = key
+            self.configure(cursor="hand2" if key else "")
+            self.redraw()
+
+    def _at(self, x, y):
+        for key, x0, y0, x1, y1 in self.hits:
+            if x0 <= x < x1 and y0 <= y < y1:
+                return key
+        return None
+
+    def _motion(self, e):
+        self._hover(self._at(e.x, e.y))
+
+    def _click(self, e):
+        key = self._at(e.x, e.y)
+        if key == "sites":
+            self.app.open_sites()
+        elif key:
+            self.app.show_page(key)
+
+    def _pill(self, w, h, fill, mode, border=None, glow=None, shadow=False):
+        """A rounded pill picture with optional hairline border, glow or shadow (cached)."""
+        sf = self.sf
+
+        def make():
+            m = round(14 * sf) if (glow or shadow) else 0
+            W, H = w + 2 * m, h + 2 * m
+            img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            if glow:
+                img.alpha_composite(_glow(W, H, (m, m + 2 * sf, W - m, H - m + 2 * sf), h / 2, 6 * sf, glow,
+                                          GLOW_CYAN[mode], _mix(GLOW_CYAN[mode], GLOW_VIOLET[mode], 0.5)))
+            if shadow:
+                sh = _glow(W, H, (m, m + 2 * sf, W - m, H - m + 2 * sf), h / 2, 4.5 * sf, 30, (40, 36, 110), (40, 36, 110))
+                img.alpha_composite(sh)
+            box = (m, m, W - m, H - m)
+            if border:
+                img.paste(Image.new("RGBA", (W, H), _rgb(border) + (255,)), (0, 0), _pill_mask(W, H, h / 2, box))
+                box = (m + 1, m + 1, W - m - 1, H - m - 1)
+            img.paste(Image.new("RGBA", (W, H), _rgb(fill) + (255,)), (0, 0), _pill_mask(W, H, h / 2 - 1, box))
+            return ImageTk.PhotoImage(img), m
+        return _cached(("pill", w, h, fill, mode, border, glow, shadow), make)
+
+    def redraw(self):
+        W = self.winfo_width()
+        if W < 50:
+            return
+        app, sf, mode = self.app, self.sf, _dark()
+        C = lambda pair: pair[mode]  # noqa: E731
+        self.delete("all")
+        self.hits = []
+        self.refs = []
+        cy = round(38 * sf)  # (room below for the soft shadow and glow to fade out)
+        # brand
+        logo = _cached(("logo", round(30 * sf), mode), lambda: ImageTk.PhotoImage(
+            glow_logo(30, mode).resize((round(63 * sf),) * 2, Image.LANCZOS)))
+        self.create_image(round(26 * sf), cy, image=logo, anchor="w")
+        self.create_text(round(82 * sf), cy, text="YT Downloader", anchor="w", fill=C(TEXT),
+                         font=(app.fonts["display"], -round(16 * sf)))
+        # pages
+        font = (app.fonts["semi"], -round(13.5 * sf))
+        bfont = (app.fonts["small"], -round(11 * sf))
+        isz, pad, gap, ih = round(16 * sf), round(16 * sf), round(8 * sf), round(40 * sf)
+        widths = []
+        for key, label, ic in self.ITEMS:
+            w = pad + isz + gap + app._measure(font, label) + pad
+            if key == "queue" and self.badge:
+                w += round(6 * sf) + max(round(20 * sf), app._measure(bfont, str(self.badge)) + round(12 * sf))
+            widths.append(w)
+        inset = round(5 * sf)
+        cw, ch = sum(widths) + 2 * inset + 2 * round(2 * sf) * (len(widths) - 1), ih + 2 * inset
+        x0 = max((W - cw) // 2, round(250 * sf))
+        ph, m = self._pill(cw, ch, C(CARD), mode, border=C(BORDER), shadow=not mode)
+        self.create_image(x0 - m, cy - ch // 2 - m, image=ph, anchor="nw")
+        self.refs.append(ph)
+        x = x0 + inset
+        for (key, label, ic), w in zip(self.ITEMS, widths):
+            on, hot = key == self.active, key == self.hot
+            if on:
+                ph, m = self._pill(w, ih, C(ACCENT), mode, glow=150 if mode else 90)
+            elif hot:
+                ph, m = self._pill(w, ih, C(HOVER), mode)
+            else:
+                ph = None
+            if ph:
+                self.create_image(x - m, cy - ih // 2 - m, image=ph, anchor="nw")
+                self.refs.append(ph)
+            ink = C(ON_ACCENT) if on else C(TEXT) if hot else C(TEXT2)
+            self.create_image(x + pad, cy, image=app._ed_icon_photo(ic, isz, C(ON_ACCENT) if on else
+                                                                     C(TEXT) if hot else C(MUTED)), anchor="w")
+            tx = x + pad + isz + gap
+            self.create_text(tx, cy, text=label, anchor="w", fill=ink, font=font)
+            if key == "queue" and self.badge:
+                bw = max(round(20 * sf), app._measure(bfont, str(self.badge)) + round(12 * sf))
+                bx = tx + app._measure(font, label) + round(6 * sf)
+                bph, bm = self._pill(bw, round(20 * sf), C(ON_ACCENT) if on else C(VIOLET), mode)
+                self.create_image(bx - bm, cy - round(10 * sf) - bm, image=bph, anchor="nw")
+                self.refs.append(bph)
+                self.create_text(bx + bw / 2, cy, text=str(self.badge), fill=C(ACCENT) if on else C(ON_VIOLET),
+                                 font=bfont)
+            self.hits.append((key, x, cy - ih // 2, x + w, cy + ih // 2))
+            x += w + round(4 * sf)
+        # supported sites, on the right
+        sfont = (app.fonts["semi"], -round(13 * sf))
+        label = "Supported sites"
+        sw = round(14 * sf) + round(15 * sf) + round(8 * sf) + app._measure(sfont, label) + round(14 * sf)
+        sx = W - round(22 * sf) - sw
+        if sx > x0 + cw + round(16 * sf):
+            hot = self.hot == "sites"
+            if hot:
+                ph, m = self._pill(sw, round(36 * sf), C(HOVER), mode)
+                self.create_image(sx - m, cy - round(18 * sf) - m, image=ph, anchor="nw")
+                self.refs.append(ph)
+            col = C(ACCENT_TEXT)
+            self.create_image(sx + round(14 * sf), cy, image=app._ed_icon_photo("globe", round(15 * sf), col),
+                              anchor="w")
+            self.create_text(sx + round(37 * sf), cy, text=label, anchor="w", fill=col, font=sfont)
+            self.hits.append(("sites", sx, cy - round(18 * sf), sx + sw, cy + round(18 * sf)))
 
 
 STATUS_STYLE = {
@@ -1053,7 +1555,7 @@ class App(ctk.CTk, *_DND_BASE):
         global SITE_COUNT
         SITE_COUNT = self.settings.get("site_count") or SITE_COUNT
         fonts = self.settings.get("fonts")
-        if not (isinstance(fonts, dict) and set(fonts) == {"text", "semi", "display", "small"}):
+        if not (isinstance(fonts, dict) and set(fonts) == {"text", "semi", "display", "small", "icons"}):
             probe = tk.Tk()  # which fonts this PC has (checked once, then remembered)
             probe.withdraw()
             fams = set(tkfont.families(probe))
@@ -1063,9 +1565,13 @@ class App(ctk.CTk, *_DND_BASE):
                 "semi": pick_font(fams, "Segoe UI Variable Text Semibold", "Segoe UI Semibold", "Segoe UI"),
                 "display": pick_font(fams, "Segoe UI Variable Display Semib", "Segoe UI Semibold", "Segoe UI"),
                 "small": pick_font(fams, "Segoe UI Variable Small Semibol", "Segoe UI Semibold", "Segoe UI"),
+                "icons": next((f for f in ("Segoe Fluent Icons", "Segoe MDL2 Assets") if f in fams), ""),
             }
             self.settings["fonts"] = fonts
         self.fonts = fonts
+        global ICON_FONT
+        ICON_FONT = fonts.get("icons") or None
+        self._themed = []  # canvases drawn by the app itself, redrawn when the theme changes
         ctk.set_appearance_mode(self.settings["appearance"])
         try:
             ctk.set_default_color_theme(write_theme(self.fonts["text"]))
@@ -1099,7 +1605,7 @@ class App(ctk.CTk, *_DND_BASE):
 
         fn = self.fonts
         self.F = {
-            "display": ctk.CTkFont(family=fn["display"], size=28),
+            "display": ctk.CTkFont(family=fn["display"], size=26),
             "brand": ctk.CTkFont(family=fn["display"], size=17),
             "title": ctk.CTkFont(family=fn["semi"], size=16),
             "h3": ctk.CTkFont(family=fn["semi"], size=14),
@@ -1112,15 +1618,18 @@ class App(ctk.CTk, *_DND_BASE):
             "button": ctk.CTkFont(family=fn["semi"], size=13),
             "big_button": ctk.CTkFont(family=fn["semi"], size=15),
             "input": ctk.CTkFont(family=fn["text"], size=14),
+            "hero_input": ctk.CTkFont(family=fn["text"], size=15),
+            "job_title": ctk.CTkFont(family=fn["semi"], size=15),
+            "preview_title": ctk.CTkFont(family=fn["display"], size=19),
         }
 
         self._init_vars()
-        self.grid_columnconfigure(2, weight=1)
-        self.grid_rowconfigure(0, weight=1)
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(1, weight=1)
         self._build_sidebar()
 
         container = ctk.CTkFrame(self, fg_color="transparent", corner_radius=0)
-        container.grid(row=0, column=2, sticky="nsew", padx=32, pady=(26, 22))
+        container.grid(row=1, column=0, sticky="nsew", padx=32, pady=(4, 24))
         container.grid_rowconfigure(0, weight=1)
         container.grid_columnconfigure(0, weight=1)
         self.pages = {}
@@ -1140,8 +1649,8 @@ class App(ctk.CTk, *_DND_BASE):
             else:  # built right after the window appears, or when first opened
                 self.page_builders[name] = builder
 
-        self.toast = ctk.CTkLabel(self, text="", corner_radius=12, fg_color=TOAST_BG, text_color=TOAST_FG,
-                                  font=self.F["body_semi"], height=44)
+        self._build_toast()
+        ctk.AppearanceModeTracker.add(self._on_appearance, self)
 
         self._build_context_menu()
         self._setup_drop()
@@ -1193,7 +1702,7 @@ class App(ctk.CTk, *_DND_BASE):
         except Exception:  # noqa: BLE001  (the library could not load: the app works without it)
             return
         self.drop_ok = True
-        self.drop_hint = ctk.CTkLabel(self, text="", corner_radius=12, fg_color=ACCENT, text_color="#FFFFFF",
+        self.drop_hint = ctk.CTkLabel(self, text="", corner_radius=21, fg_color=ACCENT, text_color="#FFFFFF",
                                       font=self.F["body_semi"], height=42)
         self.drop_files = []
         self.dnd_bind("<<DropEnter>>", self._drop_enter)
@@ -1471,6 +1980,26 @@ class App(ctk.CTk, *_DND_BASE):
                                             size=(size, size + 2 * nudge))
         return self._icons[key]
 
+    def _sf(self):
+        return ctk.ScalingTracker.get_widget_scaling(self)
+
+    def _dot_photo(self, color, px):
+        """A smooth round dot of px pixels in one colour, for canvases (cached)."""
+        def make():
+            m = _pill_mask(px, px, px / 2, ss=4)
+            img = Image.new("RGBA", (px, px), _rgb(color) + (255,))
+            img.putalpha(m)
+            return ImageTk.PhotoImage(img)
+        return _cached(("dot", color, px), make)
+
+    def _measure(self, font, text):
+        """Width in pixels of text in a canvas font (remembered)."""
+        cache = self.__dict__.setdefault("_measures", {})
+        key = (font, text)
+        if key not in cache:
+            cache[key] = tkfont.Font(font=font).measure(text)
+        return cache[key]
+
     def _dot_img(self, color, size=8):
         key = ("dot", str(color), size)
         if key not in self._icons:
@@ -1488,68 +2017,132 @@ class App(ctk.CTk, *_DND_BASE):
         lbl.set_color = lambda c: lbl.configure(image=self._dot_img(c))
         return lbl
 
+    def _aurora_fill(self, W, H, n, strength=1.0):
+        """A dim stage lit by the two aurora lights from opposite corners (n: 0 light, 1 dark)."""
+        base = _rgb(INPUT[n]) if n else (236, 238, 250)
+        im = Image.new("RGBA", (W, H), base + (255,))
+        a = (60 if n else 70) * strength
+        im.alpha_composite(_glow(W, H, (-W * 0.25, -H * 0.4, W * 0.55, H * 0.6), H * 0.5, H * 0.35, int(a),
+                                 GLOW_CYAN[n], GLOW_CYAN[n]))
+        im.alpha_composite(_glow(W, H, (W * 0.45, H * 0.35, W * 1.25, H * 1.4), H * 0.5, H * 0.35, int(a * 1.2),
+                                 GLOW_VIOLET[n], GLOW_VIOLET[n]))
+        return im
+
     def placeholder(self, w, h, icon_name, radius=10):
+        """Stand-in picture: a dim stage lit by the aurora, with the icon in the middle (drawn once, then reused)."""
         key = ("ph", w, h, icon_name)
         if key not in self._icons:
             imgs = []
-            for bg, fg in ((INPUT[0], FAINT[0]), (INPUT[1], FAINT[1])):
-                im = Image.new("RGBA", (w * 2, h * 2), (0, 0, 0, 0))
-                ImageDraw.Draw(im).rounded_rectangle((0, 0, w * 2 - 1, h * 2 - 1), radius=radius * 2,
-                                                     fill=_hex_rgba(bg))
-                ic = _draw_icon(icon_name, _hex_rgba(fg), max(14, min(w, h) // 3))
-                im.alpha_composite(ic, ((im.width - ic.width) // 2, (im.height - ic.height) // 2))
+            for n in (0, 1):
+                W, H = w * 2, h * 2
+                im = self._aurora_fill(W, H, n)
+                ImageDraw.Draw(im).rounded_rectangle((0, 0, W - 1, H - 1), radius=radius * 2,
+                                                     outline=_hex_rgba(BORDER[n]), width=2)
+                ic = _draw_icon(icon_name, _hex_rgba(TEXT2[n])[:3] + (200,), max(14, min(w, h) // 3))
+                im.alpha_composite(ic, ((W - ic.width) // 2, (H - ic.height) // 2))
+                im.putalpha(_pill_mask(W, H, radius * 2))
                 imgs.append(im)
             self._icons[key] = ctk.CTkImage(imgs[0], imgs[1], size=(w, h))
         return self._icons[key]
 
+    def orb(self, name, size=36, tint="cyan"):
+        """A small glass tile lit from inside, holding an icon: used beside tips and section titles."""
+        key = ("orb", name, size, tint)
+        if key not in self._icons:
+            imgs = []
+            for n in (0, 1):
+                S = size * 2
+                c1, c2 = (GLOW_CYAN[n], GLOW_VIOLET[n]) if tint == "cyan" else (GLOW_VIOLET[n], GLOW_CYAN[n])
+                base = _rgb(CARD[n])
+                fill = _gradient((S, S), _mix(base, c1, 0.30 if n else 0.20), _mix(base, c1, 0.14 if n else 0.10),
+                                 _mix(base, c2, 0.10 if n else 0.08), _mix(base, c2, 0.22 if n else 0.16))
+                im = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+                rim = Image.new("RGBA", (S, S), _mix(base, c1, 0.45 if n else 0.35) + (255,))
+                im.paste(rim, (0, 0), _pill_mask(S, S, S * 0.3))
+                im.paste(fill, (0, 0), _pill_mask(S, S, S * 0.3 - 2, (2, 2, S - 2, S - 2)))
+                ink = ACCENT_TEXT[n] if tint == "cyan" else VIOLET_TEXT[n]
+                ic = _draw_icon(name, _hex_rgba(ink), int(size * 0.46))
+                im.alpha_composite(ic, ((S - ic.width) // 2, (S - ic.height) // 2))
+                imgs.append(im)
+            self._icons[key] = ctk.CTkImage(imgs[0], imgs[1], size=(size, size))
+        return self._icons[key]
+
+    def hero_icon(self, name, size=64):
+        """Empty-state emblem: an aurora glass tile floating in its own soft light. Drawn once per icon and size."""
+        key = ("hero", name, size)
+        if key not in self._icons:
+            m = int(size * 0.55)
+            full = size + 2 * m
+            imgs = []
+            for n in (0, 1):
+                S = full * 2
+                im = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+                t0 = 2 * m
+                im.alpha_composite(_glow(S, S, (t0 + size * 0.2, t0 + size * 0.4, t0 + 1.8 * size, t0 + 2.0 * size),
+                                         size * 0.5, m * 0.62, 170 if n else 120, GLOW_CYAN[n], GLOW_VIOLET[n], q=2))
+                tile = self.orb(name, size * 2).cget("dark_image" if n else "light_image")
+                big = tile.resize((2 * size, 2 * size), Image.LANCZOS)
+                if big.width != 2 * size:
+                    big = big.resize((2 * size, 2 * size))
+                ic_tile = Image.new("RGBA", (2 * size, 2 * size), (0, 0, 0, 0))
+                ic_tile.alpha_composite(big)
+                im.alpha_composite(ic_tile, (t0, t0))
+                imgs.append(im)
+            self._icons[key] = ctk.CTkImage(imgs[0], imgs[1], size=(full, full))
+        return self._icons[key]
+
     def card(self, master, **kw):
-        kw.setdefault("corner_radius", 16)
-        return ctk.CTkFrame(master, fg_color=CARD, border_width=1, border_color=BORDER, **kw)
+        kw.setdefault("corner_radius", 18)
+        kw.setdefault("fg_color", CARD)
+        kw.setdefault("border_color", BORDER)
+        return ctk.CTkFrame(master, border_width=1, **kw)
 
     def ghost(self, master, text, cmd, icon=None, color=TEXT2, height=36, border=True, tip=None, **kw):
         b = ctk.CTkButton(master, text=text, command=cmd,
                           image=self.icon(icon, 15, color, nudge=1 if text else 0) if icon else None, compound="left",
                           fg_color="transparent", hover_color=HOVER, text_color=color,
-                          border_width=1 if border else 0, border_color=BORDER, height=height,
+                          border_width=1 if border else 0, border_color=INPUT_BORDER, height=height,
                           width=kw.pop("width", height if not text else 40), font=self.F["button"],
-                          corner_radius=10, **kw)
+                          corner_radius=kw.pop("corner_radius", 10), **kw)
         if tip:
             Tooltip(b, tip, self.fonts["text"])
         return b
 
     def soft(self, master, text, cmd, icon=None, height=34, **kw):
         return ctk.CTkButton(master, text=text, command=cmd,
-                             image=self.icon(icon, 14, ACCENT_TEXT, nudge=1) if icon else None, compound="left",
-                             fg_color=ACCENT_SOFT, hover_color=ACCENT_SOFT_HOVER, text_color=ACCENT_TEXT,
+                             image=self.icon(icon, 14, VIOLET_TEXT, nudge=1) if icon else None, compound="left",
+                             fg_color=VIOLET_SOFT, hover_color=VIOLET_SOFT_HOVER, text_color=VIOLET_TEXT,
                              height=height, width=kw.pop("width", 40), font=self.F["button"],
-                             corner_radius=10, **kw)
+                             corner_radius=kw.pop("corner_radius", 10), **kw)
 
     def primary(self, master, text, cmd, icon=None, height=40, font=None, icon_size=16, **kw):
         return ctk.CTkButton(master, text=text, command=cmd,
-                             image=self.icon(icon, icon_size, "white", nudge=1) if icon else None, compound="left",
+                             image=self.icon(icon, icon_size, ON_VIOLET, nudge=1) if icon else None, compound="left",
                              height=height, width=kw.pop("width", 40), font=font or self.F["button"],
-                             text_color_disabled=("#D6D4FB", "#D9D8FF"),
-                             corner_radius=kw.pop("corner_radius", 10), **kw)
+                             text_color_disabled=FAINT, corner_radius=kw.pop("corner_radius", 10), **kw)
 
     def switch(self, master, var):
-        """iOS-style toggle: the border follows the track colour so the knob sits inside it."""
+        """Toggle: off is an outlined track with a grey knob, on is a lit cyan track with a dark knob,
+        so the state reads at a glance in both themes."""
         def sync():
-            sw.configure(border_color=ACCENT if var.get() else SWITCH_OFF)
+            on = var.get()
+            sw.configure(border_color=ACCENT if on else BORDER_STRONG, button_color=ON_ACCENT if on else MUTED,
+                         button_hover_color=ON_ACCENT if on else TEXT2)
 
         def toggled():
             sync()
             self.save_settings()
 
-        sw = ctk.CTkSwitch(master, text="", variable=var, width=50, switch_width=44, switch_height=24,
-                           border_width=3, command=toggled)
-        sw._draw_engine.preferred_drawing_method = "font_shapes"  # keeps the knob's coloured rim
+        sw = ctk.CTkSwitch(master, text="", variable=var, width=46, switch_width=42, switch_height=22,
+                           border_width=2, command=toggled)
+        sw._draw_engine.preferred_drawing_method = "font_shapes"  # smooth round knob
         sw._draw()
         sync()
         var.trace_add("write", lambda *a: sw.winfo_exists() and sync())
         return sw
 
     def caption(self, master, text):
-        return ctk.CTkLabel(master, text=text.upper(), font=self.F["caption"], text_color=FAINT, anchor="w",
+        return ctk.CTkLabel(master, text=text.upper(), font=self.F["caption"], text_color=MUTED, anchor="w",
                             height=16)
 
     def icon_tile(self, master, name, size=34, fg=ACCENT_SOFT, color=ACCENT_TEXT, radius=10):
@@ -1557,7 +2150,7 @@ class App(ctk.CTk, *_DND_BASE):
                             fg_color=fg, corner_radius=radius, width=size, height=size)
 
     def field(self, master, icon_name=None, **entry_kw):
-        """An input with an optional leading icon and a focus ring."""
+        """An input with an optional leading icon and a cyan focus ring."""
         f = ctk.CTkFrame(master, fg_color=INPUT, border_width=1, border_color=INPUT_BORDER, corner_radius=10)
         f.grid_columnconfigure(1, weight=1)
         if icon_name:
@@ -1571,16 +2164,16 @@ class App(ctk.CTk, *_DND_BASE):
 
     def empty_state(self, master, icon_name, title, subtitle):
         f = ctk.CTkFrame(master, fg_color="transparent")
-        self.icon_tile(f, icon_name, 64, INPUT, FAINT, 20).pack(pady=(0, 14))
-        ctk.CTkLabel(f, text=title, font=self.F["title"]).pack()
+        ctk.CTkLabel(f, text="", image=self.hero_icon(icon_name, 60)).pack(pady=(0, 0))
+        ctk.CTkLabel(f, text=title, font=ctk.CTkFont(family=self.fonts["display"], size=19)).pack()
         ctk.CTkLabel(f, text=subtitle, font=self.F["body"], text_color=MUTED).pack(pady=(4, 0))
         return f
 
     def _header(self, page, title, subtitle=""):
         head = ctk.CTkFrame(page, fg_color="transparent")
-        head.grid(row=0, column=0, columnspan=2, sticky="we", pady=(0, 20))
+        head.grid(row=0, column=0, columnspan=2, sticky="we", pady=(6, 18))
         head.grid_columnconfigure(0, weight=1)
-        ctk.CTkLabel(head, text=title, font=self.F["display"], anchor="w", height=38).grid(row=0, column=0,
+        ctk.CTkLabel(head, text=title, font=self.F["display"], anchor="w", height=36).grid(row=0, column=0,
                                                                                           sticky="w")
         sub = ctk.CTkLabel(head, text=subtitle, font=self.F["body"], text_color=MUTED, anchor="w", height=20)
         sub.grid(row=1, column=0, sticky="w")
@@ -1588,118 +2181,116 @@ class App(ctk.CTk, *_DND_BASE):
         actions.grid(row=0, column=1, rowspan=2, sticky="e")
         return sub, actions
 
+    # --------------------------------------------------------------- toasts
+    def _build_toast(self):
+        """Toasts float in their own small borderless window, so their round ends show whatever is behind."""
+        key = PopupMenu.KEY
+        w = self.toast_win = tk.Toplevel(self)
+        w.withdraw()
+        w.overrideredirect(True)
+        w.configure(bg=key)
+        try:
+            w.attributes("-transparentcolor", key)
+        except tk.TclError:
+            pass
+        w.transient(self)
+        box = ctk.CTkFrame(w, fg_color=TOAST_BG, bg_color=key, corner_radius=22, height=44)
+        box.pack()
+        self.toast_dot = ctk.CTkLabel(box, text="", width=8, image=self._dot_img(ACCENT))
+        self.toast_dot.pack(side="left", padx=(20, 0), pady=12)
+        self.toast = ctk.CTkLabel(box, text="", fg_color="transparent", text_color=TOAST_FG,
+                                  font=self.F["body_semi"], height=20)
+        self.toast.pack(side="left", padx=(10, 22), pady=12)
+
     def show_toast(self, text, ms=3000):
-        self.toast.configure(text=f"     {text}     ")
-        self.toast.place(relx=0.5, rely=1.0, x=118, y=-26, anchor="s")
-        self.toast.lift()
+        self.toast.configure(text=text)
+        bad = text.startswith(("Couldn't", "Failed", "The editor needs", "That isn't"))
+        self.toast_dot.configure(image=self._dot_img(RED if bad else ACCENT))
+        w = self.toast_win
+        try:
+            w.attributes("-alpha", self.attributes("-alpha"))  # stays as see-through as the main window
+        except tk.TclError:
+            pass
+        w.update_idletasks()
+        x = self.winfo_rootx() + (self.winfo_width() - w.winfo_reqwidth()) // 2
+        y = self.winfo_rooty() + self.winfo_height() - w.winfo_reqheight() - int(28 * self._sf())
+        w.geometry(f"+{x}+{y}")
+        w.deiconify()
+        w.lift()
         if self.toast_after:
             self.after_cancel(self.toast_after)
-        self.toast_after = self.after(ms, self.toast.place_forget)
+        self.toast_after = self.after(ms, w.withdraw)
 
-    # --------------------------------------------------------------- sidebar
+    # ------------------------------------------------------------ theming
+    def _on_appearance(self, mode=None):
+        """Redraw everything the app paints itself (header, hero, glowing buttons and bars) in the new theme."""
+        if getattr(self, "_retheme_job", None):
+            self.after_cancel(self._retheme_job)
+
+        def run():
+            self._retheme_job = None
+            self._themed = [w for w in self._themed if w.winfo_exists()]
+            for w in self._themed:
+                w.retheme()
+            if hasattr(self, "hero"):
+                self._hero_draw()
+            if self.ed:
+                self._ed_changed()
+        self._retheme_job = self.after(30, run)
+
+    # --------------------------------------------------------------- header
     def _build_sidebar(self):
-        sb = ctk.CTkFrame(self, width=236, corner_radius=0, fg_color=SIDEBAR)
-        sb.grid(row=0, column=0, sticky="nsw")
-        sb.pack_propagate(False)
-        ctk.CTkFrame(self, width=1, corner_radius=0, fg_color=BORDER).grid(row=0, column=1, sticky="ns")
-
-        brand = ctk.CTkFrame(sb, fg_color="transparent")
-        brand.pack(fill="x", padx=20, pady=(28, 30))
-        logo = make_logo(36)
-        self.logo_img = ctk.CTkImage(logo, logo, size=(36, 36))
-        ctk.CTkLabel(brand, text="", image=self.logo_img).pack(side="left")
-        names = ctk.CTkFrame(brand, fg_color="transparent")
-        names.pack(side="left", padx=(12, 0))
-        ctk.CTkLabel(names, text="YT Downloader", font=self.F["brand"], height=22).pack(anchor="w")
-        ctk.CTkLabel(names, text="Video & audio saver", font=self.F["small"], text_color=MUTED,
-                     height=16).pack(anchor="w")
-
-        self.caption(sb, "Menu").pack(anchor="w", padx=26, pady=(0, 8))
-        self.nav = {}
-        for key, label, ic in (("download", "Download", "download"), ("queue", "Queue", "queue"),
-                               ("history", "History", "history"), ("editor", "Editor", "scissors"),
-                               ("settings", "Settings", "settings")):
-            item = NavItem(sb, self, label, ic, lambda k=key: self.show_page(k))
-            item.pack(fill="x", padx=14, pady=2)
-            self.nav[key] = item
+        """The top bar with the pages (it replaced the old sidebar; the name stays for older callers)."""
+        self.topbar = TopBar(self, self)
+        self.topbar.grid(row=0, column=0, sticky="we")
+        self.nav = {k: self.topbar for k, _, _ in TopBar.ITEMS}
 
     def show_page(self, name):
         self._ensure_page(name)
         self.pages[name].tkraise()
         self.current_page = name
-        for k, item in self.nav.items():
-            item.set_active(k == name)
+        self.topbar.set_active(name)
         if name == "history" and self.history_dirty:
             self.render_history()
 
     def _update_nav_badge(self):
         pending = sum(1 for j in self.jobs if j.status in ("queued", "paused") or j.active)
-        self.nav["queue"].set_badge(pending)
+        self.topbar.set_badge(pending)
 
     # --------------------------------------------------------- download page
     def _build_download_page(self, page):
         page.grid_columnconfigure(0, weight=1)
-        page.grid_rowconfigure(2, weight=1)
-        _, actions = self._header(page, "Download", "Paste a link, preview it, and choose how to save it.")
-        ctk.CTkButton(actions, text="Supported sites", image=self.icon("globe", 15, ACCENT_TEXT, nudge=1), compound="left",
-                      fg_color="transparent", hover_color=ACCENT_SOFT, text_color=ACCENT_TEXT,
-                      font=self.F["button"], height=34, width=40, command=self.open_sites).pack(side="right")
-
-        # link bar
-        bar = self.card(page)
-        bar.grid(row=1, column=0, columnspan=2, sticky="we", pady=(0, 16))
-        bar.grid_columnconfigure(0, weight=1)
-        fld, self.url_entry = self.field(bar, "link", height=44, font=self.F["input"],
-                                         placeholder_text="Paste a link from YouTube or any supported website…")
-        fld.grid(row=0, column=0, sticky="we", padx=(18, 10), pady=(18, 10))
+        self.dl_page = page
+        sf = self._sf()
+        self.hero_compact, self.hero_focus, self.hero_status = False, False, ("", "idle")
+        self._hero_job = None
+        # the hero: aurora light, headline and the link capsule, painted on one canvas
+        self.hero = tk.Canvas(page, highlightthickness=0, bd=0, bg=self._ed_color(BG), height=round(312 * sf))
+        self.hero.grid(row=1, column=0, sticky="we")
+        self.hero.bind("<Configure>", lambda e: self._hero_schedule(), add="+")
+        self.url_entry = ctk.CTkEntry(self.hero, border_width=0, fg_color=CAPSULE, bg_color=CAPSULE, height=40,
+                                      font=self.F["hero_input"], text_color=TEXT,
+                                      placeholder_text="Paste a link to a video, song or playlist")
         self.url_entry.bind("<Return>", lambda e: self.fetch())
-        btns = ctk.CTkFrame(bar, fg_color="transparent")
-        btns.grid(row=0, column=1, padx=(0, 18), pady=(18, 10))
-        self.ghost(btns, "Paste", self.paste_url, "paste", height=48).pack(side="left")
-        self.ghost(btns, "Batch", self.open_batch, "batch", height=48,
-                   tip="Add many links at once").pack(side="left", padx=8)
-        self.fetch_btn = self.primary(btns, "Fetch", self.fetch, "search", height=48, width=100)
-        self.fetch_btn.pack(side="left")
-        st = ctk.CTkFrame(bar, fg_color="transparent")
-        st.grid(row=1, column=0, columnspan=2, sticky="we", padx=22, pady=(0, 16))
-        self.status_dot = self.dot(st, FAINT)
-        self.status_dot.pack(side="left")
-        self.fetch_status = ctk.CTkLabel(st, text="", font=self.F["small"], text_color=MUTED, height=18, anchor="w")
-        self.fetch_status.pack(side="left", padx=9)
-        self.set_status("Tip: copy a YouTube link anywhere and it appears here automatically.")
+        self.url_entry.bind("<FocusIn>", lambda e: self._hero_set(focus=True), add="+")
+        self.url_entry.bind("<FocusOut>", lambda e: self._hero_set(focus=False), add="+")
+        self.hero_btns = []
+        for ic, cmd, tip in (("paste", self.paste_url, "Paste the link you copied and fetch it"),
+                             ("batch", self.open_batch, "Batch: add many links at once")):
+            b = ctk.CTkButton(self.hero, text="", image=self.icon(ic, 17, MUTED), width=42, height=42,
+                              corner_radius=21, fg_color=CAPSULE, bg_color=CAPSULE, hover_color=HOVER,
+                              command=cmd)
+            Tooltip(b, tip, self.fonts["text"])
+            self.hero_btns.append(b)
+        self.fetch_btn = GlowButton(self.hero, self, "Fetch", self.fetch, "search", height=46, width=112,
+                                    bg=CAPSULE, font_size=14, icon_size=15, margin=10, backdrop=self._hero_behind)
+        self._hero_faces = {}  # the last few hero pictures: {key: (photo, picture)}
 
-        # left column
-        left = ctk.CTkFrame(page, fg_color="transparent")
-        left.grid(row=2, column=0, sticky="nsew", padx=(0, 16))
-        left.grid_columnconfigure(0, weight=1)
-        left.grid_rowconfigure(1, weight=1)
-
-        prev = self.card(left)
-        prev.grid(row=0, column=0, sticky="we")
-        prev.grid_columnconfigure(1, weight=1)
-        self.blank_thumb = self.placeholder(224, 126, "video", 12)
-        self.thumb_label = ctk.CTkLabel(prev, text="", image=self.blank_thumb)
-        self.thumb_label.grid(row=0, column=0, rowspan=4, padx=18, pady=18, sticky="nw")
-        self.title_label = ctk.CTkLabel(prev, text="No video loaded", font=self.F["title"], anchor="w",
-                                        justify="left", wraplength=300)
-        self.title_label.grid(row=0, column=1, sticky="we", padx=(0, 18), pady=(20, 2))
-        self.channel_label = ctk.CTkLabel(prev, text="Paste a link above and press Fetch to see a preview here.",
-                                          text_color=MUTED, font=self.F["body"], anchor="w", justify="left",
-                                          wraplength=300)
-        self.channel_label.grid(row=1, column=1, sticky="we", padx=(0, 18))
-        self.chips = ctk.CTkFrame(prev, fg_color="transparent", width=1, height=1)
-        self.chips.grid(row=2, column=1, sticky="nw", padx=(0, 18), pady=(10, 0))
-        self.load_pl_btn = self.soft(prev, "Load the whole playlist", lambda: self.fetch(self.info_url, playlist=True),
-                                     "queue", height=32)
-
-        # lower-left: tips / description / playlist
-        self.tips_card = self.card(left)
-        self.tips_card.grid_columnconfigure(1, weight=1)
-        tip_labels = []
-        self.tips_card.bind("<Configure>", lambda e: [l.configure(wraplength=max(200, int(
-            (e.width / self.tips_card._get_widget_scaling()) - 90))) for l in tip_labels], add="+")
-        ctk.CTkLabel(self.tips_card, text="Getting started", font=self.F["title"]).grid(
-            row=0, column=0, columnspan=2, sticky="w", padx=20, pady=(18, 10))
+        # start view: tips, shown until a link is fetched
+        self.tips_card = start = ctk.CTkFrame(page, fg_color="transparent")
+        start.grid_columnconfigure((0, 2), weight=1)
+        tips = ctk.CTkFrame(start, fg_color="transparent")
+        tips.grid(row=0, column=1, sticky="n", pady=(10, 0))
         for i, (ic, t) in enumerate((
                 ("paste", "Copy a YouTube link anywhere. It's picked up automatically."),
                 ("download", "Enter fetches the link  ·  Ctrl+Enter downloads  ·  Ctrl+L focuses the link box."),
@@ -1707,27 +2298,59 @@ class App(ctk.CTk, *_DND_BASE):
                 ("music", "Audio mode saves MP3, M4A, OPUS, FLAC or WAV, with cover art and tags."),
                 ("pause", "Pause any download and resume it later, even after closing the app."),
                 ("globe", f"Works with about {SITE_COUNT:,} websites, not just YouTube."))):
-            self.icon_tile(self.tips_card, ic, 30, radius=9).grid(row=i + 1, column=0, padx=(20, 12), pady=5,
-                                                                  sticky="n")
-            lbl = ctk.CTkLabel(self.tips_card, text=t, font=self.F["body"], text_color=TEXT2, anchor="w",
-                               justify="left", wraplength=520)
-            lbl.grid(row=i + 1, column=1, sticky="w", padx=(0, 20), pady=5)
-            tip_labels.append(lbl)
-        ctk.CTkFrame(self.tips_card, height=10, width=1, fg_color="transparent").grid(row=20, column=0)
+            cell = ctk.CTkFrame(tips, fg_color="transparent")
+            cell.grid(row=i // 3, column=i % 3, sticky="nw", padx=14, pady=10)
+            ctk.CTkLabel(cell, text="", image=self.orb(ic, 36, "cyan" if i % 2 == 0 else "violet")).pack(
+                side="left", anchor="n")
+            ctk.CTkLabel(cell, text=t, font=self.F["body"], text_color=TEXT2, anchor="w", justify="left",
+                         wraplength=236).pack(side="left", anchor="n", padx=(12, 0), pady=(7, 0))
+        self.dl_note = note = ctk.CTkFrame(page, fg_color="transparent")
+        ctk.CTkLabel(note, text="", image=self.icon("check", 12, MUTED), width=14).pack(side="left")
+        ctk.CTkLabel(note, text="Only download videos you own or have permission to download.",
+                     font=self.F["small"], text_color=MUTED).pack(side="left", padx=(7, 0))
+
+        # results: preview and options, shown once a link is fetched
+        self.results = res = ctk.CTkFrame(page, fg_color="transparent")
+        res.grid_columnconfigure(0, weight=1)
+        res.grid_rowconfigure(0, weight=1)
+        left = ctk.CTkFrame(res, fg_color="transparent")
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 16))
+        left.grid_columnconfigure(0, weight=1)
+        left.grid_rowconfigure(1, weight=1)
+
+        prev = self.card(left)
+        prev.grid(row=0, column=0, sticky="we")
+        prev.grid_columnconfigure(1, weight=1)
+        self.blank_thumb = self.placeholder(272, 153, "video", 12)
+        self.thumb_label = ctk.CTkLabel(prev, text="", image=self.blank_thumb)
+        self.thumb_label.grid(row=0, column=0, rowspan=4, padx=16, pady=16, sticky="nw")
+        self.title_label = ctk.CTkLabel(prev, text="No video loaded", font=self.F["preview_title"], anchor="w",
+                                        justify="left", wraplength=360)
+        self.title_label.grid(row=0, column=1, sticky="we", padx=(4, 20), pady=(20, 4))
+        self.channel_label = ctk.CTkLabel(prev, text="Paste a link above and press Fetch to see a preview here.",
+                                          text_color=MUTED, font=self.F["body"], anchor="w", justify="left",
+                                          wraplength=360)
+        self.channel_label.grid(row=1, column=1, sticky="we", padx=(4, 20))
+        self.chips = ctk.CTkFrame(prev, fg_color="transparent", width=1, height=1)
+        self.chips.grid(row=2, column=1, sticky="nw", padx=(4, 20), pady=(12, 0))
+        self.load_pl_btn = self.soft(prev, "Load the whole playlist", lambda: self.fetch(self.info_url, playlist=True),
+                                     "queue", height=32)
+        prev.bind("<Configure>", lambda e: [w.configure(wraplength=max(200, int(
+            e.width / prev._get_widget_scaling()) - 272 - 70)) for w in (self.title_label, self.channel_label)],
+            add="+")
 
         self.desc_card = self.card(left)
         self.desc_card.grid_columnconfigure(0, weight=1)
         self.desc_card.grid_rowconfigure(1, weight=1)
-        ctk.CTkLabel(self.desc_card, text="Description", font=self.F["title"]).grid(
-            row=0, column=0, sticky="w", padx=20, pady=(18, 8))
+        self.caption(self.desc_card, "Description").grid(row=0, column=0, sticky="w", padx=20, pady=(16, 6))
         self.desc_box = ctk.CTkTextbox(self.desc_card, wrap="word", fg_color="transparent", font=self.F["body"])
-        self.desc_box.grid(row=1, column=0, sticky="nsew", padx=12, pady=(0, 14))
+        self.desc_box.grid(row=1, column=0, sticky="nsew", padx=12, pady=(0, 12))
 
         self.pl_card = self.card(left)
         self.pl_card.grid_columnconfigure(0, weight=1)
         self.pl_card.grid_rowconfigure(1, weight=1)
         plh = ctk.CTkFrame(self.pl_card, fg_color="transparent")
-        plh.grid(row=0, column=0, sticky="we", padx=20, pady=(16, 8))
+        plh.grid(row=0, column=0, sticky="we", padx=20, pady=(14, 6))
         ctk.CTkLabel(plh, text="Playlist", font=self.F["title"]).pack(side="left")
         self.pl_count = ctk.CTkLabel(plh, text="", font=self.F["small"], text_color=ACCENT_TEXT,
                                      fg_color=ACCENT_SOFT, corner_radius=8, height=24)
@@ -1736,11 +2359,10 @@ class App(ctk.CTk, *_DND_BASE):
         self.ghost(plh, "All", lambda: self.pl_select(True), height=30, border=False).pack(side="right", padx=4)
         self.pl_list = ctk.CTkScrollableFrame(self.pl_card, fg_color="transparent")
         self.pl_list.grid(row=1, column=0, sticky="nsew", padx=8, pady=(0, 12))
-        self._show_lower(self.tips_card)
 
         # right column: options
-        right = self.card(page, width=372)
-        right.grid(row=2, column=1, sticky="ns")
+        right = self.card(res, width=376)
+        right.grid(row=0, column=1, sticky="ns")
         right.grid_propagate(False)
         right.grid_rowconfigure(0, weight=1)
         right.grid_columnconfigure(0, weight=1)
@@ -1749,7 +2371,7 @@ class App(ctk.CTk, *_DND_BASE):
         opt.grid_columnconfigure((0, 1), weight=1)
         r = 0
 
-        def cap(text, top=18):
+        def cap(text, top=20):
             nonlocal r
             self.caption(opt, text).grid(row=r, column=0, columnspan=2, sticky="w", padx=12, pady=(top, 8))
             r += 1
@@ -1766,7 +2388,7 @@ class App(ctk.CTk, *_DND_BASE):
         self.video_frame.grid_columnconfigure((0, 1), weight=1)
         for col, text in ((0, "Quality"), (1, "Container")):
             ctk.CTkLabel(self.video_frame, text=text, text_color=MUTED, font=self.F["small"], height=18).grid(
-                row=0, column=col, sticky="w", padx=(0 if col == 0 else 8, 0), pady=(0, 4))
+                row=0, column=col, sticky="w", padx=(2 if col == 0 else 10, 0), pady=(0, 4))
         self.quality_menu = ctk.CTkOptionMenu(self.video_frame, variable=self.quality_var, dynamic_resizing=False,
                                               height=36, font=self.F["body"], dropdown_font=self.F["body"],
                                               values=self._standard_quality_labels(), command=self.save_settings)
@@ -1779,7 +2401,7 @@ class App(ctk.CTk, *_DND_BASE):
         self.audio_frame.grid_columnconfigure((0, 1), weight=1)
         for col, text in ((0, "Audio format"), (1, "Bitrate (kbps)")):
             ctk.CTkLabel(self.audio_frame, text=text, text_color=MUTED, font=self.F["small"], height=18).grid(
-                row=0, column=col, sticky="w", padx=(0 if col == 0 else 8, 0), pady=(0, 4))
+                row=0, column=col, sticky="w", padx=(2 if col == 0 else 10, 0), pady=(0, 4))
         ctk.CTkOptionMenu(self.audio_frame, variable=self.afmt_var, values=AUDIO_FORMATS, height=36,
                           font=self.F["body"], dropdown_font=self.F["body"],
                           command=lambda v: (self._update_kind(), self.save_settings())).grid(row=1, column=0,
@@ -1796,21 +2418,21 @@ class App(ctk.CTk, *_DND_BASE):
         frow.grid(row=r, column=0, columnspan=2, sticky="we", padx=12)
         r += 1
         frow.grid_columnconfigure(0, weight=1)
-        ffld, fent = self.field(frow, None, textvariable=self.folder_var, height=34, font=self.F["small"])
+        ffld, fent = self.field(frow, "folder", textvariable=self.folder_var, height=32, font=self.F["small"])
         ffld.grid(row=0, column=0, sticky="we")
         self.ghost(frow, "", self.browse_folder, "folder", height=38, tip="Choose folder").grid(row=0, column=1,
-                                                                                            padx=(8, 0))
+                                                                                          padx=(8, 0))
         ctk.CTkButton(opt, text="Open this folder", height=26, width=40, fg_color="transparent",
                       text_color=ACCENT_TEXT, hover_color=ACCENT_SOFT, font=self.F["small"], anchor="w",
                       command=lambda: self._open_folder(self.folder_var.get())).grid(row=r, column=0, sticky="w",
                                                                                      padx=8, pady=(6, 0))
         r += 1
-        cap("Extras")
+        cap("Extras", 16)
 
         def switch_row(text, var, extra=None):
             nonlocal r
             row = ctk.CTkFrame(opt, fg_color="transparent")
-            row.grid(row=r, column=0, columnspan=2, sticky="we", padx=12, pady=4)
+            row.grid(row=r, column=0, columnspan=2, sticky="we", padx=12, pady=5)
             r += 1
             row.grid_columnconfigure(0, weight=1)
             ctk.CTkLabel(row, text=text, font=self.F["body"], text_color=TEXT2, anchor="w").grid(row=0, column=0,
@@ -1822,7 +2444,7 @@ class App(ctk.CTk, *_DND_BASE):
             return sw
 
         self.subs_cb = switch_row("Subtitles", self.subs_var,
-                                  lambda m: ctk.CTkEntry(m, textvariable=self.sublang_var, width=48, height=26,
+                                  lambda m: ctk.CTkEntry(m, textvariable=self.sublang_var, width=48, height=28,
                                                          font=self.F["small"], justify="center"))
         switch_row("Embed cover art", self.thumb_var)
         switch_row("Metadata & chapters", self.meta_var)
@@ -1831,7 +2453,7 @@ class App(ctk.CTk, *_DND_BASE):
         cap("Trim  (optional)")
         for col, text in ((0, "Start"), (1, "End")):
             ctk.CTkLabel(opt, text=text, text_color=MUTED, font=self.F["small"], height=18).grid(
-                row=r, column=col, sticky="w", padx=(12, 4) if col == 0 else (4, 12), pady=(0, 4))
+                row=r, column=col, sticky="w", padx=(14, 4) if col == 0 else (6, 12), pady=(0, 4))
         r += 1
         self.trim_start = ctk.CTkEntry(opt, placeholder_text="0:45", height=36, font=self.F["body"])
         self.trim_start.grid(row=r, column=0, sticky="we", padx=(12, 4))
@@ -1847,16 +2469,229 @@ class App(ctk.CTk, *_DND_BASE):
             r += 1
         ctk.CTkFrame(opt, height=8, width=1, fg_color="transparent").grid(row=r, column=0)
 
-        ctk.CTkFrame(right, height=1, fg_color=BORDER, corner_radius=0).grid(row=1, column=0, sticky="we", padx=1)
-        self.dl_btn = self.primary(right, "Download", self.add_current, "download", height=52,
-                                   font=self.F["big_button"], icon_size=18, corner_radius=12)
-        self.dl_btn.grid(row=2, column=0, sticky="we", padx=18, pady=18)
+        self.dl_btn = GlowButton(right, self, "Download", self.add_current, "download", height=52, width=300,
+                                 font_size=15, icon_size=18, margin=10)
+        self.dl_btn.grid(row=1, column=0, sticky="we", padx=8, pady=(2, 8))
+        self._show_lower(self.tips_card)
         self._update_kind()
+        self.set_status("Tip: copy a YouTube link anywhere and it appears here automatically.")
+
+    # ---- the hero: drawn once per size and theme, then reused
+    def _hero_set(self, **kw):
+        changed = False
+        for k, v in kw.items():
+            if getattr(self, "hero_" + k) != v:
+                setattr(self, "hero_" + k, v)
+                changed = True
+        if changed:
+            if "compact" in kw:
+                sf = self._sf()
+                self.hero.configure(height=round((118 if self.hero_compact else 312) * sf))
+            self._hero_draw()
+
+    def _hero_schedule(self):
+        """Redraw soon after a resize (once the size settles), right away if this size was drawn before."""
+        if self._hero_job:
+            self.after_cancel(self._hero_job)
+        key = self._hero_key()
+        if key and key in self._hero_faces:
+            self._hero_draw()
+        else:
+            self._hero_job = self.after(70, self._hero_draw)
+
+    def _hero_key(self):
+        W, H = self.hero.winfo_width(), self.hero.winfo_height()
+        if W < 100 or H < 40:
+            return None
+        return ("hero", W, H, _dark(), self.hero_compact, self.hero_focus)
+
+    def _hero_capsule(self, W):
+        """(x0, y0, x1, y1) of the link capsule, in canvas pixels."""
+        sf = self._sf()
+        cw = min(round(800 * sf), W - round(48 * sf))
+        y0 = round((14 if self.hero_compact else 186) * sf)
+        x0 = (W - cw) // 2
+        return x0, y0, x0 + cw, y0 + round(66 * sf)
+
+    def _hero_image(self, W, H, mode, compact, focus):
+        sf = self._sf()
+        bg = _rgb(BG[mode])
+        img = Image.new("RGBA", (W, H), bg + (255,))
+        cx = W / 2
+        # the aurora: a ribbon of light drifting from cyan to violet, drawn small and blurred, then scaled up
+        from PIL import ImageChops
+        q = 6
+        sw, sh = W // q + 1, H // q + 1
+        ribbon = Image.new("L", (sw, sh), 0)
+        d = ImageDraw.Draw(ribbon)
+        import math
+        span = min(W * 0.78, 1150 * sf)
+        base_y = (66 if compact else 118) * sf
+        amp = (10 if compact else 34) * sf
+        for i in range(9):
+            t = i / 8
+            x = cx - span / 2 + span * t
+            y = base_y + math.sin(t * math.pi * 1.6 + 0.6) * amp
+            rx, ry = span / 7.5, (26 if compact else 58) * sf
+            a = int((150 if mode else 120) * (0.55 + 0.45 * math.sin(t * math.pi)))
+            d.ellipse(((x - rx) / q, (y - ry) / q, (x + rx) / q, (y + ry) / q), fill=a)
+        ribbon = ribbon.filter(ImageFilter.GaussianBlur((22 if compact else 34) * sf / q))
+        if not compact:  # a wide, faint halo under the headline
+            halo = Image.new("L", (sw, sh), 0)
+            ImageDraw.Draw(halo).ellipse(((cx - span * 0.42) / q, 40 * sf / q, (cx + span * 0.42) / q, 250 * sf / q),
+                                         fill=60 if mode else 55)
+            halo = halo.filter(ImageFilter.GaussianBlur(40 * sf / q))
+            ribbon = ImageChops.add(ribbon, halo)
+        ribbon = ribbon.resize((W, H), Image.BILINEAR)
+        # fade out towards every edge, so the light never ends in a visible line
+        from PIL import ImageChops
+        ramp = Image.linear_gradient("L")
+        vert = ramp.resize((1, H)).point(lambda v: int(255 * min(1.0, (255 - v) / 255 * 1.7)))
+        top = ramp.resize((1, H)).point(lambda v: int(255 * min(1.0, v / 255 * (5.0 if compact else 4.0))))
+        vert = ImageChops.multiply(vert, top).resize((W, H))
+        edge = round(min(W * 0.16, 220 * sf))
+        horiz = Image.new("L", (W, 1), 255)
+        horiz.putdata([int(255 * min(1.0, x / edge, (W - 1 - x) / edge)) for x in range(W)])
+        ribbon = ImageChops.multiply(ImageChops.multiply(ribbon, vert), horiz.resize((W, H)))
+        light = _gradient((W, H), GLOW_CYAN[mode], GLOW_VIOLET[mode], GLOW_CYAN[mode], GLOW_VIOLET[mode])
+        if not mode:  # at dawn the lights are paler
+            light = Image.blend(light, Image.new("RGBA", (W, H), (255, 255, 255, 255)), 0.25)
+        light.putalpha(ribbon)
+        img.alpha_composite(light)
+        # headline, with its last words in aurora light
+        if not compact:
+            self._hero_headline(img, W, mode, sf)
+        # the capsule: a soft glow, then the body, then a hairline of light around it
+        x0, y0, x1, y1 = self._hero_capsule(W)
+        r = (y1 - y0) / 2
+        if mode:
+            img.alpha_composite(_glow(W, H, (x0, y0 + 4 * sf, x1, y1 + 4 * sf), r, 18 * sf, 120 if focus else 70,
+                                      GLOW_CYAN[mode], GLOW_VIOLET[mode]))
+        else:
+            img.alpha_composite(_glow(W, H, (x0, y0 + 8 * sf, x1, y1 + 8 * sf), r, 16 * sf, 40, (60, 40, 140),
+                                      (60, 40, 140)))
+            if focus:
+                img.alpha_composite(_glow(W, H, (x0, y0, x1, y1), r, 10 * sf, 90, GLOW_CYAN[mode], GLOW_VIOLET[mode]))
+        bw = round((2 if focus else 1) * sf)
+        rim = _gradient((W, H), _rgb(ACCENT_LINE[mode]), _rgb(VIOLET[mode]), _rgb(ACCENT_LINE[mode]), _rgb(VIOLET[mode]))
+        if not focus:
+            soft_rim = _rgb(BORDER_STRONG[mode]) if mode else _rgb(INPUT_BORDER[mode])
+            rim = Image.blend(rim, Image.new("RGBA", (W, H), soft_rim + (255,)), 0.55 if mode else 0.62)
+        img.paste(rim, (0, 0), _pill_mask(W, H, r, (x0, y0, x1, y1)))
+        img.paste(Image.new("RGBA", (W, H), _rgb(CAPSULE[mode]) + (255,)), (0, 0),
+                  _pill_mask(W, H, r - bw, (x0 + bw, y0 + bw, x1 - bw, y1 - bw)))
+        return ImageTk.PhotoImage(img), img
+
+    def _hero_behind(self):
+        """(key, picture) of the hero behind the Fetch button, so its glow can spill over the capsule."""
+        key = self._hero_key()
+        face = self._hero_faces.get(key)
+        pos = getattr(self, "_fetch_pos", None)
+        if not face or not pos:
+            return None, None
+        x, y, w, h = pos
+        return (key, pos), face[1].crop((x, y, x + w, y + h))
+
+    def _hero_headline(self, img, W, mode, sf):
+        from PIL import ImageFont
+        size = round(46 * sf)
+        font = _cached(("hfont", size), lambda: self._headline_font(size))
+        if font is None:
+            return
+        a, b = "Save anything ", "you love"
+        d = ImageDraw.Draw(img)
+        wa, wb = d.textlength(a, font=font), d.textlength(b, font=font)
+        x = round((W - wa - wb) / 2)
+        y = round(70 * sf)
+        d.text((x, y), a, font=font, fill=_rgb(TEXT[mode]) + (255,))
+        mask = Image.new("L", img.size, 0)
+        ImageDraw.Draw(mask).text((x + wa, y), b, font=font, fill=255)
+        lo, hi = round(x + wa), round(x + wa + wb)
+        c1 = (34, 211, 238) if mode else (8, 145, 178)
+        c2 = (196, 181, 253) if mode else (124, 58, 237)
+        row = Image.new("RGBA", (img.width, 1))
+        row.putdata([_mix(c1, c2, min(max((x - lo) / max(hi - lo, 1), 0.0), 1.0)) + (255,) for x in range(img.width)])
+        img.paste(row.resize(img.size), (0, 0), mask)
+        del ImageFont
+
+    @staticmethod
+    def _headline_font(size):
+        from PIL import ImageFont
+        fonts = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
+        try:
+            f = ImageFont.truetype(os.path.join(fonts, "SegUIVar.ttf"), size)
+            f.set_variation_by_name("Semibold Display")
+            return f
+        except Exception:  # noqa: BLE001  (older Windows: plain Segoe UI Semibold)
+            for name in ("seguisb.ttf", "segoeui.ttf"):
+                try:
+                    return ImageFont.truetype(os.path.join(fonts, name), size)
+                except OSError:
+                    continue
+        return None
+
+    def _hero_draw(self):
+        self._hero_job = None
+        if not self.winfo_viewable():  # paint the light once the window is on screen, not before
+            self._hero_job = self.after(40, self._hero_draw)
+            return
+        cv = self.hero
+        key = self._hero_key()
+        if not key:
+            return
+        _, W, H, mode, compact, focus = key
+        sf = self._sf()
+        if key not in self._hero_faces:
+            if len(self._hero_faces) >= 6:
+                self._hero_faces.pop(next(iter(self._hero_faces)))
+            self._hero_faces[key] = self._hero_image(W, H, mode, compact, focus)
+        face = self._hero_faces[key][0]
+        C = lambda pair: pair[mode]  # noqa: E731
+        cv.configure(bg=C(BG))
+        cv.delete("all")
+        cv.create_image(0, 0, image=face, anchor="nw")
+        cx = W // 2
+        if not compact:
+            # a quiet line above the headline
+            efont = (self.fonts["small"], -round(12 * sf))
+            text = "Video  ·  Music  ·  Playlists  ·  Editor"
+            cv.create_text(cx, round(46 * sf), text=text, fill=C(MUTED), font=efont)
+            sub = f"Paste a link from about {SITE_COUNT:,} websites. Preview it, pick a format, and it's yours."
+            cv.create_text(cx, round(150 * sf), text=sub, fill=C(TEXT2), font=(self.fonts["text"], -round(15 * sf)))
+        x0, y0, x1, y1 = self._hero_capsule(W)
+        cy = (y0 + y1) // 2
+        cv.create_image(x0 + round(24 * sf), cy, image=self._ed_icon_photo("link", round(18 * sf), C(ACCENT_TEXT)),
+                        anchor="w")
+        fw, fh = round((112 + 20) * sf), round((46 + 20) * sf)
+        fx, fy = x1 - round(6 * sf) - fw + round(10 * sf), cy - fh // 2
+        self._fetch_pos = (fx, fy, fw, fh)
+        cv.create_window(fx, fy, window=self.fetch_btn, anchor="nw", width=fw, height=fh)
+        self.fetch_btn._draw()
+        bx = fx + round(4 * sf)
+        for b in reversed(self.hero_btns):
+            cv.create_window(bx, cy, window=b, anchor="e")
+            bx -= round(44 * sf)
+        ex0 = x0 + round(54 * sf)
+        cv.create_window(ex0, cy, window=self.url_entry, anchor="w", width=max(60, bx - ex0 - round(8 * sf)))
+        # status line under the capsule
+        text, kind = self.hero_status
+        col = {"idle": C(FAINT), "busy": C(ACCENT_LINE), "ok": C(GREEN), "error": C(RED)}[kind]
+        ink = {"idle": C(MUTED), "busy": C(TEXT2), "ok": C(TEXT2), "error": C(RED)}[kind]
+        sfont = (self.fonts["text"], -round(12.5 * sf))
+        sy = y1 + round(20 * sf)
+        tw = self._measure(sfont, text)
+        maxw = x1 - x0 - round(40 * sf)
+        if tw > maxw:
+            tw = maxw
+        sx = cx - (tw + round(14 * sf)) // 2
+        dot = self._dot_photo(col, round(7 * sf))
+        cv.create_image(sx, sy, image=dot, anchor="w")
+        cv.create_text(sx + round(14 * sf), sy, text=text, fill=ink, font=sfont, anchor="w", width=maxw)
 
     def set_status(self, text, kind="idle"):
-        self.status_dot.set_color({"idle": FAINT, "busy": ACCENT, "ok": GREEN, "error": RED}[kind])
-        self.fetch_status.configure(text=text, text_color={"idle": MUTED, "busy": TEXT2, "ok": TEXT2,
-                                                           "error": RED}[kind])
+        self.hero_status = (text, kind)
+        if hasattr(self, "hero"):
+            self._hero_draw()
 
     def _standard_quality_labels(self):
         self.quality_map = {"Best": None, **{f"{p}p": p for p in STANDARD_P}}
@@ -1878,20 +2713,49 @@ class App(ctk.CTk, *_DND_BASE):
     def _update_kind(self):
         if self.kind_var.get() == "Video":
             self.audio_frame.grid_forget()
-            self.video_frame.grid(row=self.kind_row, column=0, columnspan=2, sticky="we", padx=12, pady=(14, 0))
+            self.video_frame.grid(row=self.kind_row, column=0, columnspan=2, sticky="we", padx=12, pady=(16, 0))
             self.subs_cb.configure(state="normal")
         else:
             self.video_frame.grid_forget()
-            self.audio_frame.grid(row=self.kind_row, column=0, columnspan=2, sticky="we", padx=12, pady=(14, 0))
+            self.audio_frame.grid(row=self.kind_row, column=0, columnspan=2, sticky="we", padx=12, pady=(16, 0))
             self.subs_cb.configure(state="disabled")
             lossless = self.afmt_var.get() in ("FLAC", "WAV")
             self.abr_menu.configure(state="disabled" if lossless else "normal")
         self.save_settings()
 
     def _show_lower(self, card):
-        for c in (self.tips_card, self.desc_card, self.pl_card):
-            c.grid_forget()
-        card.grid(row=1, column=0, sticky="nsew", pady=(16, 0))
+        """Show the start view (tips) or the results, with the description or playlist under the preview."""
+        page = self.dl_page
+        start = card is self.tips_card
+        if start:  # the hero and tips sit in the middle of the page, the note at its foot
+            self.results.grid_forget()
+            self.tips_card.grid(row=2, column=0, sticky="nsew")
+            self.dl_note.grid(row=4, column=0, pady=(8, 0))
+        else:  # the capsule moves to the top, the preview and options fill the page
+            self.tips_card.grid_forget()
+            self.dl_note.grid_forget()
+            for c in (self.desc_card, self.pl_card):
+                c.grid_forget()
+            card.grid(row=1, column=0, sticky="nsew", pady=(16, 0))
+            self.results.grid(row=2, column=0, sticky="nsew", pady=(6, 0))
+        page.grid_rowconfigure(0, weight=1 if start else 0)
+        page.grid_rowconfigure(2, weight=0 if start else 1)
+        page.grid_rowconfigure(3, weight=2 if start else 0)
+        self._hero_set(compact=card is not self.tips_card)
+
+    def _fetch_failed(self, msg):
+        """A link that couldn't be read: say so in the preview, and keep the options and Download at hand."""
+        self.title_label.configure(text="Couldn't load this link")
+        self.channel_label.configure(text="You can still try to download it with the options on the right.",
+                                     text_color=MUTED)
+        self.thumb_label.configure(image=self.blank_thumb)
+        self._set_chips([])
+        self.load_pl_btn.grid_forget()
+        self.desc_box.configure(state="normal")
+        self.desc_box.delete("1.0", "end")
+        self.desc_box.insert("1.0", msg)
+        self.desc_box.configure(state="disabled")
+        self._show_lower(self.desc_card)
 
     def paste_url(self):
         try:
@@ -1964,7 +2828,7 @@ class App(ctk.CTk, *_DND_BASE):
                 row = ctk.CTkFrame(self.chips, fg_color="transparent", width=1, height=1)
                 row.pack(anchor="w", pady=(0, 6))
             ctk.CTkLabel(row, text=text, font=self.F["small"], text_color=TEXT2, fg_color=INPUT,
-                         corner_radius=8, height=26).pack(side="left", padx=(0, 6), ipadx=8)
+                         corner_radius=13, height=26).pack(side="left", padx=(0, 6), ipadx=9)
 
     def _show_info(self, url, info, img):
         self.info, self.info_url = info, url
@@ -1972,7 +2836,7 @@ class App(ctk.CTk, *_DND_BASE):
         self.title_label.configure(text=shorten(info.get("title") or "Untitled", 120))
         channel = info.get("channel") or info.get("uploader") or ""
         if img:
-            self.thumb_ref = ctk.CTkImage(rounded_image(img, 224, 126, 12), size=(224, 126))
+            self.thumb_ref = ctk.CTkImage(rounded_image(img, 272, 153, 12), size=(272, 153))
             self.thumb_label.configure(image=self.thumb_ref)
         else:
             self.thumb_label.configure(image=self.blank_thumb)
@@ -2196,7 +3060,7 @@ class App(ctk.CTk, *_DND_BASE):
                                   "Reddit", "Twitch", "SoundCloud", "Bandcamp", "Mixcloud", "Bilibili", "Rumble",
                                   "TED", "Streamable", "Pinterest", "Archive.org")):
             ctk.CTkLabel(chips, text=name, font=self.F["small"], text_color=TEXT2, fg_color=INPUT,
-                         corner_radius=8, height=28).grid(row=i // 6, column=i % 6, padx=(0, 6), pady=(0, 6),
+                         corner_radius=14, height=28).grid(row=i // 6, column=i % 6, padx=(0, 6), pady=(0, 6),
                                                           sticky="w", ipadx=9)
         ctk.CTkLabel(c, text="…and many news, sports and education sites.", font=self.F["small"],
                      text_color=MUTED).grid(row=2, column=0, columnspan=2, sticky="w", padx=20, pady=(0, 16))
@@ -2279,7 +3143,7 @@ class App(ctk.CTk, *_DND_BASE):
         if self.jobs:
             self.queue_empty.pack_forget()
         else:
-            self.queue_empty.pack(pady=(110, 0))
+            self.queue_empty.pack(pady=(100, 0))
         counts = {}
         for j in self.jobs:
             key = "active" if j.active else j.status
@@ -2290,26 +3154,26 @@ class App(ctk.CTk, *_DND_BASE):
         self.queue_stats.configure(text="   ·   ".join(parts) if parts else "Nothing in the queue yet.")
 
     def _make_job_widget(self, job):
-        card = self.card(self.queue_list, corner_radius=14)
-        card.pack(fill="x", pady=(0, 10), padx=(0, 8))
+        card = self.card(self.queue_list, corner_radius=18)
+        card.pack(fill="x", pady=(0, 12), padx=(0, 10))
         card.grid_columnconfigure(1, weight=1)
+        card.grid_rowconfigure(3, weight=1)
         icon_name = {"Audio": "music", "Edit": "scissors"}.get(job.choices.get("kind"), "video")
-        thumb = ctk.CTkLabel(card, text="", image=self.placeholder(128, 72, icon_name))
-        thumb.grid(row=0, column=0, rowspan=4, padx=(14, 16), pady=14, sticky="nw")
+        thumb = ctk.CTkLabel(card, text="", image=self.placeholder(176, 99, icon_name, 12))
+        thumb.grid(row=0, column=0, rowspan=4, padx=(16, 20), pady=16, sticky="nw")
         top = ctk.CTkFrame(card, fg_color="transparent")
-        top.grid(row=0, column=1, sticky="we", padx=(0, 16), pady=(14, 0))
+        top.grid(row=0, column=1, sticky="we", padx=(0, 18), pady=(18, 0))
         top.grid_columnconfigure(0, weight=1)
-        title = ctk.CTkLabel(top, text="", font=self.F["h3"], anchor="w", height=20)
+        title = ctk.CTkLabel(top, text="", font=self.F["job_title"], anchor="w", height=22)
         title.grid(row=0, column=0, sticky="we")
-        pill = ctk.CTkLabel(top, text="", font=self.F["caption"], corner_radius=6, height=22)
-        pill.grid(row=0, column=1, sticky="e", padx=(10, 0), ipadx=8)
+        pill = ctk.CTkLabel(top, text="", font=self.F["caption"], corner_radius=11, height=22)
+        pill.grid(row=0, column=1, sticky="e", padx=(12, 0), ipadx=9)
         meta = ctk.CTkLabel(card, text=job.summary(), text_color=MUTED, font=self.F["small"], anchor="w", height=18)
-        meta.grid(row=1, column=1, sticky="we", padx=(0, 16))
-        bar = ctk.CTkProgressBar(card, height=6)
-        bar.set(0)
-        bar.grid(row=2, column=1, sticky="we", padx=(0, 16), pady=(10, 4))
+        meta.grid(row=1, column=1, sticky="we", padx=(0, 18), pady=(2, 0))
+        bar = GlowBar(card, self, bg=CARD, height=6)
+        bar.grid(row=2, column=1, sticky="we", padx=(0, 18), pady=(6, 0))
         bottom = ctk.CTkFrame(card, fg_color="transparent")
-        bottom.grid(row=3, column=1, sticky="we", padx=(0, 12), pady=(2, 12))
+        bottom.grid(row=3, column=1, sticky="swe", padx=(0, 14), pady=(0, 14))
         bottom.grid_columnconfigure(0, weight=1)
         status = ctk.CTkLabel(bottom, text="", font=self.F["small"], text_color=MUTED, anchor="w", justify="left",
                               wraplength=460)
@@ -2348,8 +3212,8 @@ class App(ctk.CTk, *_DND_BASE):
             w["bar"].grid_remove()
         else:
             w["bar"].grid()
-            w["bar"].set(job.progress)
             w["bar"].configure(progress_color={"done": GREEN, "paused": AMBER}.get(job.status, ACCENT))
+            w["bar"].set(job.progress)
         if job.status == "downloading":
             line = f"{job.phase}   ·   {job.detail}" if job.detail else job.phase
         else:
@@ -2361,11 +3225,12 @@ class App(ctk.CTk, *_DND_BASE):
                 b.destroy()
 
             def btn(text, cmd, icon, kind="ghost"):
+                """The main action as a labelled button; the others as round icon buttons with a hint."""
                 if kind == "soft":
-                    b = self.soft(w["btns"], text, cmd, icon, height=32)
+                    b = self.soft(w["btns"], text, cmd, icon, height=34, corner_radius=17)
                 else:
-                    b = self.ghost(w["btns"], text, cmd, icon, color=RED if kind == "danger" else TEXT2,
-                                   height=32, border=False)
+                    b = self.ghost(w["btns"], "", cmd, icon, color=RED if kind == "danger" else TEXT2,
+                                   height=34, width=34, border=False, tip=text, corner_radius=17)
                 b.pack(side="left", padx=(6, 0))
 
             if job.status in ("queued", "downloading"):
@@ -2379,13 +3244,13 @@ class App(ctk.CTk, *_DND_BASE):
             elif job.status == "done":
                 btn("Open", lambda: open_path(job.filepath) if job.filepath else None, "play", "soft")
                 if job.filepath and editor_engine.available():
-                    btn("Edit", lambda: self.ed_load(job.filepath), "scissors")
+                    btn("Edit in the Editor", lambda: self.ed_load(job.filepath), "scissors")
                 btn("Show in folder", lambda: reveal(job.filepath or os.path.join(job.choices["folder"], "x")),
                     "folder")
-                btn("Remove", lambda: self.remove_job(job), "close")
+                btn("Remove from the list", lambda: self.remove_job(job), "close")
             else:
                 btn("Retry", lambda: self.retry_job(job), "retry", "soft")
-                btn("Remove", lambda: self.remove_job(job), "close")
+                btn("Remove from the list", lambda: self.remove_job(job), "close")
         job.dirty = False
 
     def cancel_job(self, job):
@@ -2606,7 +3471,8 @@ class App(ctk.CTk, *_DND_BASE):
         if editor_engine.available():
             self.empty_state(inner, "scissors", "Open a video to start editing",
                              "Pick a file, or click Edit on anything in History or the Queue.").pack()
-            self.primary(inner, "Open video", self.ed_open_dialog, "folder", height=42, width=150).pack(pady=(18, 0))
+            GlowButton(inner, self, "Open video", self.ed_open_dialog, "folder", height=46, width=170, bg=BG,
+                       font_size=14, icon_size=16).pack(pady=(14, 0))
             ctk.CTkLabel(inner, text="Your original file is never changed. Edits are saved as a new file.",
                          font=self.F["small"], text_color=FAINT).pack(pady=(14, 0))
         else:
@@ -2623,7 +3489,7 @@ class App(ctk.CTk, *_DND_BASE):
         left.grid_columnconfigure(0, weight=1)
         left.grid_rowconfigure(0, weight=1)
 
-        pv = self.card(left)
+        pv = ctk.CTkFrame(left, fg_color=STAGE, border_width=1, border_color=STAGE_BORDER, corner_radius=18)
         pv.grid(row=0, column=0, sticky="nsew")
         pv.grid_columnconfigure(0, weight=1)
         pv.grid_rowconfigure(0, weight=1)
@@ -2636,7 +3502,11 @@ class App(ctk.CTk, *_DND_BASE):
         self.ed_canvas.bind("<MouseWheel>", self._ed_preview_wheel)
 
         tl = self.card(left)
-        tl.grid(row=1, column=0, sticky="we", pady=(12, 0))
+        tl.grid(row=2, column=0, sticky="we")
+        self.ed_left, self.ed_tl_card = left, tl
+        self._ed_make_splitter(left)
+        left.bind("<Configure>", lambda e: self._ed_left_resized(), add="+")
+        tl.bind("<Configure>", lambda e: self._ed_tl_card_resized(), add="+")
         tl.grid_columnconfigure(0, weight=1)
         bar = ctk.CTkFrame(tl, fg_color="transparent")
         bar.grid(row=0, column=0, sticky="we", padx=14, pady=(12, 8))
@@ -2651,19 +3521,40 @@ class App(ctk.CTk, *_DND_BASE):
                    tip="Next frame  (Right arrow)").grid(row=0, column=2)
         self.ed_time = ctk.CTkLabel(bar, text="0:00.0 / 0:00.0", font=self.F["body_semi"], text_color=TEXT2)
         self.ed_time.grid(row=0, column=3, padx=(14, 0))
-        self.ghost(bar, "Split", self.ed_split, "split", height=34,
+        # edit tools: beside the transport when there's room, on their own row in a narrow window
+        etools = ctk.CTkFrame(bar, fg_color="transparent")
+        etools.grid(row=0, column=5, sticky="e")
+        self.ghost(etools, "Split", self.ed_split, "split", height=34,
                    tip="Cut the clip at the playhead into two clips  (S)"
-                   ).grid(row=0, column=5, padx=(0, 6))
-        self.ed_remove_btn = self.ghost(bar, "Delete", self.ed_delete_clip, "trash", height=34,
+                   ).pack(side="left", padx=(0, 6))
+        self.ed_remove_btn = self.ghost(etools, "Delete", self.ed_delete_clip, "trash", height=34,
                                         tip="Delete the selected clip  (Delete or Backspace). "
                                             "Drag a clip to move it; hold Alt to stop it snapping.")
-        self.ed_remove_btn.grid(row=0, column=6, padx=(0, 6))
-        self.ghost(bar, "", self.ed_close_gaps, "magnet", height=34,
-                   tip="Close gaps: slide the clips together so there are no gaps").grid(row=0, column=7, padx=(0, 6))
-        self.ghost(bar, "", self.ed_undo_last, "undo", height=34, width=34, tip="Undo  (Ctrl+Z)").grid(
-            row=0, column=8)
-        self.ghost(bar, "", self.ed_redo_last, "redo", height=34, width=34, tip="Redo  (Ctrl+Y)").grid(
-            row=0, column=9, padx=(6, 0))
+        self.ed_remove_btn.pack(side="left", padx=(0, 6))
+        self.ghost(etools, "", self.ed_close_gaps, "magnet", height=34,
+                   tip="Close gaps: slide the clips together so there are no gaps").pack(side="left", padx=(0, 6))
+        self.ghost(etools, "", self.ed_undo_last, "undo", height=34, width=34, tip="Undo  (Ctrl+Z)").pack(
+            side="left")
+        self.ghost(etools, "", self.ed_redo_last, "redo", height=34, width=34, tip="Redo  (Ctrl+Y)").pack(
+            side="left", padx=(6, 0))
+        transport = [w for w in bar.winfo_children() if w is not etools]
+        self.ed_compact = None
+
+        def fit_bar(_=None):
+            sf = bar._get_widget_scaling()
+            need = sum(w.winfo_reqwidth() for w in transport) + etools.winfo_reqwidth() + int(40 * sf)
+            compact = bar.winfo_width() < need
+            if compact == self.ed_compact:
+                return
+            self.ed_compact = compact
+            if compact:
+                etools.grid_configure(row=1, column=0, columnspan=6, sticky="w", pady=(8, 0))
+                self.ed_cuts.grid_configure(row=1, column=0, columnspan=2, padx=0, pady=(2, 0))
+            else:
+                etools.grid_configure(row=0, column=5, columnspan=1, sticky="e", pady=0)
+                self.ed_cuts.grid_configure(row=0, column=1, columnspan=1, padx=(16, 0), pady=0)
+
+        bar.bind("<Configure>", fit_bar, add="+")
 
         self.ed_tl = tk.Canvas(tl, height=150, highlightthickness=0, bd=0, cursor="hand2")
         self.ed_tl.grid(row=1, column=0, sticky="we", padx=(6, 14))
@@ -2706,13 +3597,19 @@ class App(ctk.CTk, *_DND_BASE):
         tools.grid(row=0, column=0, sticky="nsew")
         self.ed_tools = tools
 
-        def section(title, master=tools):
-            c = self.card(master)
-            if master is tools:
-                c.pack(fill="x", pady=(0, 12), padx=(0, 6))
-            c.grid_columnconfigure(0, weight=1)
-            self.caption(c, title).grid(row=0, column=0, columnspan=3, sticky="w", padx=16, pady=(14, 8))
-            return c
+        self.ed_acc = {}  # tool sections: key -> {card, head, body, title, summary, chev, icon}
+        self.ed_acc_open = None
+        self.ed_acc_before = None  # what was open before the Selected clip section opened by itself
+
+        def section(title, master=tools, key=None, icon=None):
+            """A tool section that folds: a header (icon, title, live summary, chevron) and the tools below it.
+            Returns the body, where the tools go; the card is body.card."""
+            if master is not tools:  # Export: always open, no header
+                c = self.card(master)
+                c.grid_columnconfigure(0, weight=1)
+                self.caption(c, title).grid(row=0, column=0, columnspan=3, sticky="w", padx=16, pady=(14, 8))
+                return c
+            return self._ed_acc_section(tools, key, title, icon)
 
         def slider_row(master, row, label, frm, to, steps, key, fmt):
             ctk.CTkLabel(master, text=label, font=self.F["body"], height=20).grid(row=row, column=0, sticky="w",
@@ -2725,19 +3622,20 @@ class App(ctk.CTk, *_DND_BASE):
             self.ed_sliders[key] = (s, val, fmt)
 
         self.ed_sliders = {}
-        c = section("Selected clip")
+        c = section("Selected clip", key="clip", icon="speaker")
         c.grid_columnconfigure(1, weight=1)
-        self.ed_clip_card = c
+        self.ed_clip_card = c.card
         self.ed_clip_name = ctk.CTkLabel(c, text="", font=self.F["body"], text_color=TEXT2, anchor="w", height=20)
-        self.ed_clip_name.grid(row=1, column=0, columnspan=2, sticky="w", padx=16, pady=(0, 8))
+        # the header's summary already names the clip, so this line stays out of view
+        ctk.CTkFrame(c, height=4, fg_color="transparent").grid(row=1, column=0)
         slider_row(c, 2, "Volume", 0, 200, 40, "clip_vol", lambda v: f"{v:.0f}%")
         slider_row(c, 4, "Fade in", 0, 5, 50, "clip_fin", lambda v: f"{v:.1f} s" if v >= 0.05 else "Off")
         slider_row(c, 6, "Fade out", 0, 5, 50, "clip_fout", lambda v: f"{v:.1f} s" if v >= 0.05 else "Off")
         ctk.CTkFrame(c, height=6, fg_color="transparent").grid(row=8, column=0)
-        c.pack_forget()
+        c.card.pack_forget()
 
-        c = section("Text")
-        self.ed_text_card = c
+        c = section("Text", key="text", icon="text")
+        self.ed_text_card = c.card
         c.grid_columnconfigure(1, weight=1)
         tr = ctk.CTkFrame(c, fg_color="transparent")
         tr.grid(row=1, column=0, columnspan=2, sticky="we", padx=12, pady=(0, 8))
@@ -2779,7 +3677,7 @@ class App(ctk.CTk, *_DND_BASE):
                                          justify="left", wraplength=250)
         self.ed_text_hint.grid(row=8, column=0, columnspan=2, sticky="w", padx=16, pady=(6, 14))
 
-        c = section("Crop and rotate")
+        c = section("Crop and rotate", key="crop", icon="rotate")
         self.ed_aspect = ctk.CTkSegmentedButton(c, values=list(editor_engine.ASPECTS), height=32,
                                                 font=self.F["small"], command=self._ed_set_aspect)
         self.ed_aspect.grid(row=1, column=0, columnspan=2, sticky="we", padx=12)
@@ -2793,7 +3691,7 @@ class App(ctk.CTk, *_DND_BASE):
                                          anchor="w", justify="left", wraplength=250)
         self.ed_crop_hint.grid(row=3, column=0, columnspan=2, sticky="w", padx=16, pady=(0, 14))
 
-        c = section("Speed and sound")
+        c = section("Speed and sound", key="sound", icon="music")
         c.grid_columnconfigure(1, weight=1)
         slider_row(c, 1, "Speed", 0.25, 2.0, 7, "speed", lambda v: f"{v:g}×")
         slider_row(c, 3, "Video sound", 0, 200, 20, "volume", lambda v: f"{v:.0f}%")
@@ -2820,7 +3718,7 @@ class App(ctk.CTk, *_DND_BASE):
             self.ed_checks[key] = var
         self.ed_checks["duck"] = duck
 
-        c = section("Subtitles")
+        c = section("Subtitles", key="subs", icon="cc")
         c.grid_columnconfigure(1, weight=1)
         self.ed_sub_status = ctk.CTkLabel(c, text="", font=self.F["body"], text_color=TEXT2, anchor="w",
                                           justify="left", wraplength=250, height=20)
@@ -2851,17 +3749,17 @@ class App(ctk.CTk, *_DND_BASE):
                                         justify="left", wraplength=250)
         self.ed_sub_hint.grid(row=7, column=0, columnspan=2, sticky="w", padx=16, pady=(0, 14))
 
-        c = section("Look")
+        c = section("Look", key="look", icon="sparkle")
         c.grid_columnconfigure(1, weight=1)
         slider_row(c, 1, "Brightness", -100, 100, 40, "brightness", lambda v: f"{v:+.0f}" if v else "0")
         slider_row(c, 3, "Contrast", -100, 100, 40, "contrast", lambda v: f"{v:+.0f}" if v else "0")
         slider_row(c, 5, "Colour", -100, 100, 40, "saturation", lambda v: f"{v:+.0f}" if v else "0")
         self.ghost(c, "Reset look", self.ed_reset_look, "retry", height=30, border=False, color=MUTED).grid(
             row=7, column=0, sticky="w", padx=8, pady=(0, 10))
-        self.ed_look_card = c
+        self.ed_look_card = c.card
 
         c = section("Export", right)
-        c.grid(row=1, column=0, sticky="we", pady=(12, 0), padx=(13, 24))
+        c.grid(row=1, column=0, sticky="we", pady=(12, 0), padx=(16, 24))
         c.grid_columnconfigure(1, weight=1)
         self.ed_format = ctk.CTkSegmentedButton(c, values=editor_engine.EXPORT_FORMATS, height=34,
                                                 font=self.F["body_semi"], command=self._ed_set_format)
@@ -2885,8 +3783,8 @@ class App(ctk.CTk, *_DND_BASE):
         self.ed_hint = ctk.CTkLabel(c, text="", font=self.F["small"], text_color=GREEN, height=18, anchor="w",
                                     justify="left", wraplength=250)
         self.ed_hint.grid(row=5, column=0, columnspan=2, sticky="w", padx=16)
-        self.primary(c, "Export", self.ed_export, "download", height=44, font=self.F["big_button"]).grid(
-            row=6, column=0, columnspan=2, sticky="we", padx=12, pady=(12, 14))
+        GlowButton(c, self, "Export", self.ed_export, "download", height=46, width=240, font_size=15,
+                   icon_size=17, margin=8).grid(row=6, column=0, columnspan=2, sticky="we", padx=6, pady=(6, 12))
 
         for seq, fn in (("<Left>", lambda: self._ed_step(-1)), ("<Right>", lambda: self._ed_step(1)),
                         ("<space>", self.ed_play), ("<Control-z>", self.ed_undo_last),
@@ -3160,6 +4058,9 @@ class App(ctk.CTk, *_DND_BASE):
         cv = self.ed_canvas
         cw, ch = cv.winfo_width(), cv.winfo_height()
         cv.delete("all")
+        stage = self._ed_color(STAGE)
+        if cv.cget("bg") != stage:
+            cv.configure(bg=stage)
         if not self.ed or cw < 20 or ch < 20:
             return
         if not self.ed_info["has_video"] and not self.ed_in_gap:
@@ -3327,7 +4228,9 @@ class App(ctk.CTk, *_DND_BASE):
         """Pixel layout of the timeline canvas: a ruler, the tracks, and a row to add tracks."""
         if getattr(self, "_geo_frozen", None):
             return self._geo_frozen
-        key = (self.ed_tl.winfo_width(), tuple(self._ed_row_order()), ctk.ScalingTracker.get_widget_scaling(self))
+        sf = ctk.ScalingTracker.get_widget_scaling(self)
+        key = (self.ed_tl.winfo_width(), tuple(self._ed_row_order()), sf, self._ed_tl_limit(sf),
+               getattr(self, "ed_vscroll", 0))
         cached = getattr(self, "_geo_cache", None)
         if cached and cached[0] == key:
             return cached[1]
@@ -3338,11 +4241,25 @@ class App(ctk.CTk, *_DND_BASE):
     def _ed_geo_make(self):
         sf = ctk.ScalingTracker.get_widget_scaling(self)
         g = {"sf": sf, "hw": int(150 * sf), "rh": int(20 * sf), "rows": {}}
-        y = g["rh"] + int(4 * sf)
+        top = y = g["rh"] + int(4 * sf)
         for k in self._ed_row_order():
             h = int({"v": 54, "s": 28, "t": 32}.get(k[0], 40) * sf)
             g["rows"][k] = (y, y + h)
             y += h + int(6 * sf)
+        # when the tracks don't fit the height the timeline is given, they scroll up and down
+        bottom = int(36 * sf)  # the add-track row and the scrollbar
+        limit = self._ed_tl_limit(sf)
+        g["vmax"] = 0
+        if limit and y + bottom > limit:
+            vb = max(limit - bottom, top + int(40 * sf))
+            g["vmax"] = y - vb
+            self.ed_vscroll = min(max(getattr(self, "ed_vscroll", 0), 0), g["vmax"])
+            d = self.ed_vscroll
+            g["rows"] = {k: (a - d, b - d) for k, (a, b) in g["rows"].items()}
+            y = vb
+        else:
+            self.ed_vscroll = 0
+        g["view"] = (top, y)
         g["add"] = (y, y + int(22 * sf))
         g["sb"] = (g["add"][1] + int(2 * sf), g["add"][1] + int(10 * sf))
         g["h"] = g["sb"][1] + int(4 * sf)
@@ -3397,7 +4314,14 @@ class App(ctk.CTk, *_DND_BASE):
         return "break"
 
     def _ed_wheel_scroll(self, e):
-        if not self.ed or self.ed_zoom <= 1.001:
+        if not self.ed:
+            return None
+        g = self._ed_geo()
+        if g["vmax"] and not e.state & 1:  # Shift+wheel still moves through time
+            self.ed_vscroll = min(max(self.ed_vscroll - (e.delta / 120) * 48 * g["sf"], 0), g["vmax"])
+            self._ed_draw_timeline()
+            return "break"
+        if self.ed_zoom <= 1.001:
             return None
         self.ed_scroll -= (e.delta / 120) * self._ed_span() * 0.15
         self._ed_clamp_scroll()
@@ -3414,6 +4338,100 @@ class App(ctk.CTk, *_DND_BASE):
         self.ed_scroll = self.ed_t - (span * 0.05 if self.ed_playing else span / 2)
         self._ed_clamp_scroll()
         return True
+
+    # ---- resizing the preview and the timeline
+    def _ed_make_splitter(self, left):
+        """A handle between the preview and the timeline: drag it to give either one more room."""
+        h = tk.Canvas(left, height=16, highlightthickness=0, bd=0, cursor="sb_v_double_arrow")
+        h.grid(row=1, column=0, sticky="we")
+        self.ed_splitter = h
+
+        def paint(hover=False):
+            h.delete("all")
+            bg = self._ed_color(BG)
+            h.configure(bg=bg)
+            w = h.winfo_width()
+            col = self._ed_color(ACCENT if hover or getattr(self, "_split_drag", None) else BORDER_STRONG)
+            h.create_line(w / 2 - 22, 8, w / 2 + 22, 8, fill=col, width=4, capstyle="round")
+
+        def press(e):
+            self._split_drag = (e.y_root, int(self.ed_tl.cget("height")))
+            paint(True)
+
+        def move(e):
+            if not getattr(self, "_split_drag", None) or not self.ed:
+                return
+            y0, h0 = self._split_drag
+            sf = ctk.ScalingTracker.get_widget_scaling(self)
+            self.settings["ed_tl_h"] = round(max(h0 - (e.y_root - y0), 1) / sf)
+            self._ed_draw_timeline()
+
+        def release(e):
+            self._split_drag = None
+            paint(False)
+            save_json(SETTINGS_FILE, self.settings)
+
+        def reset(e):
+            self.settings.pop("ed_tl_h", None)
+            save_json(SETTINGS_FILE, self.settings)
+            self._ed_draw_timeline()
+
+        h.bind("<Configure>", lambda e: paint())
+        h.bind("<Enter>", lambda e: paint(True))
+        h.bind("<Leave>", lambda e: paint(bool(getattr(self, "_split_drag", None))))
+        h.bind("<ButtonPress-1>", press)
+        h.bind("<B1-Motion>", move)
+        h.bind("<ButtonRelease-1>", release)
+        h.bind("<Double-Button-1>", reset)
+        self.ed_splitter_reset = reset
+        Tooltip(h, "Drag to resize the preview and the timeline. Double-click to reset", self.fonts["text"])
+        self.ed_splitter_paint = paint
+
+    def _ed_tl_limit(self, sf):
+        """Tallest the timeline canvas may be: what the user chose with the handle (or half the room), always
+        leaving the preview some space."""
+        left = getattr(self, "ed_left", None)
+        if left is None:
+            return None
+        lh = left.winfo_height()
+        if lh < 100:
+            return None
+        extras = getattr(self, "_tl_extras", None)  # the timeline card's toolbar and footer, measured when settled
+        if extras is None:
+            return None
+        room = lh - extras - self.ed_splitter.winfo_height()
+        want = self.settings.get("ed_tl_h")
+        want = want * sf if want else room * 0.5
+        return int(max(min(want, room - 180 * sf), 120 * sf))
+
+    def _ed_tl_card_resized(self):
+        """Remember how much of the timeline card isn't the timeline itself, once its layout has settled."""
+        c, card = self.ed_tl, self.ed_tl_card
+        if c.winfo_height() == int(c.cget("height")) and card.winfo_height() > c.winfo_height():
+            extras = card.winfo_height() - c.winfo_height()
+            if extras != getattr(self, "_tl_extras", None):
+                self._tl_extras = extras
+                self._ed_left_resized()
+
+    def _ed_left_resized(self):
+        if self.ed and getattr(self, "_geo_cache", None) and \
+                self._geo_cache[0][3] != self._ed_tl_limit(ctk.ScalingTracker.get_widget_scaling(self)):
+            self._ed_draw_timeline()
+
+    def _ed_reveal_row(self, k):
+        """Scroll the tracks so row k is in view."""
+        g = self._ed_geo()
+        if not g["vmax"] or k not in g["rows"]:
+            return
+        y0, y1 = g["rows"][k]
+        vt, vb = g["view"]
+        if y1 > vb:
+            self.ed_vscroll += y1 - vb
+        elif y0 < vt:
+            self.ed_vscroll -= vt - y0
+        else:
+            return
+        self._ed_draw_timeline()
 
     def _ed_timeline_resized(self):
         if not self.ed:
@@ -3466,7 +4484,10 @@ class App(ctk.CTk, *_DND_BASE):
         """Picture for one clip: film frames for video, a waveform for sound."""
         info = self.ed_info
         if t == "t":
-            return Image.new("RGB", (w, h), _hex_rgba(self._ed_color(GREEN_SOFT))[:3])
+            img = Image.new("RGB", (w, h), _hex_rgba(self._ed_color(VIOLET_SOFT))[:3])
+            ImageDraw.Draw(img).rectangle((0, 0, max(2, int(3 * ctk.ScalingTracker.get_widget_scaling(self))) - 1,
+                                           h), fill=_hex_rgba(self._ed_color(VIOLET))[:3])
+            return self._ed_sheen(img)
         if t[0] == "v" and info["has_video"]:
             img = Image.new("RGB", (w, h), _hex_rgba(self._ed_color(INPUT))[:3])
             tiles, n, dur = self._ed_tiles_for(c.get("path", info["path"]))
@@ -3481,26 +4502,84 @@ class App(ctk.CTk, *_DND_BASE):
                     t2 = tile.resize((max(1, int(tile.width * sc)), max(1, int(tile.height * sc))), Image.BILINEAR)
                     left = (t2.width - slot) // 2
                     img.paste(t2.crop((left, (t2.height - h) // 2, left + slot, (t2.height - h) // 2 + h)), (sx, 0))
-            return img
-        # sound: soft accent block with the real waveform, and a strip on top for the name
-        img = Image.new("RGB", (w, h), _hex_rgba(self._ed_color(ACCENT_SOFT))[:3])
+            return self._ed_sheen(img)
+        # sound: soft teal block with the real waveform as fine bars, and a strip on top for the name
+        soft = _hex_rgba(self._ed_color(AUDIO_SOFT))[:3]
+        img = Image.new("RGB", (w, h), soft)
         peaks = self.ed_waves.get(c.get("path") or info["path"]) or []
         d = ImageDraw.Draw(img)
-        col = _hex_rgba(self._ed_color(ACCENT))[:3]
+        col = _hex_rgba(self._ed_color(AUDIO))[:3]
         top = int(15 * ctk.ScalingTracker.get_widget_scaling(self)) if t[0] == "a" else 0
+        if top:  # a slightly lighter strip carries the clip's name
+            d.rectangle((0, 0, w, top), fill=_mix(soft, col, 0.16))
         mid = top + (h - top) // 2
         span = c["b"] - c["a"]
-        for x in range(0, w, 2):
+        for x in range(0, w, 3):
             if peaks:
                 s0 = (c["a"] + x / w * span) * 50
-                s1 = (c["a"] + (x + 2) / w * span) * 50
+                s1 = (c["a"] + (x + 3) / w * span) * 50
                 seg = peaks[int(s0):max(int(s1), int(s0) + 1)]
                 v = max(seg) if seg else 0
             else:
                 v = 0.15
             amp = max(1, v * ((h - top) * 0.42))
-            d.line((x, mid - amp, x, mid + amp), fill=col, width=1)
-        return img
+            d.rectangle((x, mid - amp, x + 1, mid + amp), fill=col)
+        return self._ed_sheen(img)
+
+    def _ed_sheen(self, img):
+        """Light falling on a clip from above: a bright hairline on its top edge fading down into it."""
+        w, h = img.size
+        key = ("sheen", w, h)
+        ov = self.__dict__.setdefault("_sheens", {}).get(key)
+        if ov is None:
+            col = Image.new("L", (1, h))
+            col.putdata([70 if y == 0 else int(34 * max(0.0, 1 - y / (h * 0.5))) for y in range(h)])
+            if len(self._sheens) > 60:
+                self._sheens.clear()
+            ov = self._sheens[key] = col.resize((w, h))
+        out = img.convert("RGB")
+        out.paste((255, 255, 255), (0, 0, w, h), ov)
+        return out
+
+    def _ed_disc(self, r, fill, icon=None, icon_px=0, ink=None, ring=None):
+        """A smooth round button face for the timeline (cached): fill colour, optional ring and icon."""
+        key = ("disc", r, fill, icon, icon_px, ink, ring)
+        if key not in self._icons:
+            S = int(r * 2)
+            im = Image.new("RGBA", (S * 4, S * 4), (0, 0, 0, 0))
+            d = ImageDraw.Draw(im)
+            if ring:
+                d.ellipse((0, 0, S * 4 - 1, S * 4 - 1), fill=_hex_rgba(ring))
+                d.ellipse((8, 8, S * 4 - 9, S * 4 - 9), fill=_hex_rgba(fill))
+            else:
+                d.ellipse((0, 0, S * 4 - 1, S * 4 - 1), fill=_hex_rgba(fill))
+            im = im.resize((S, S), Image.LANCZOS)
+            if icon:
+                ic = _draw_icon(icon, _hex_rgba(ink), icon_px).resize((icon_px, icon_px), Image.LANCZOS)
+                im.alpha_composite(ic, ((S - icon_px) // 2, (S - icon_px) // 2))
+            self._icons[key] = ImageTk.PhotoImage(im)
+        return self._icons[key]
+
+    def _ed_pin(self, sf, col, bg):
+        """The playhead's handle: a rounded pin with a soft glow of its own colour (cached)."""
+        key = ("pin", round(sf, 3), col, bg)
+        if key not in self._icons:
+            w, h = round(26 * sf), round(30 * sf)
+            img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+            c = _rgb(col)
+            g = _glow(w, h, (w / 2 - 5 * sf, 4 * sf, w / 2 + 5 * sf, 20 * sf), 4 * sf, 4 * sf, 150, c, c, q=1)
+            img.alpha_composite(g)
+            S = 4
+            pin = Image.new("L", (w * S, h * S), 0)
+            pd = ImageDraw.Draw(pin)
+            cx, hw = w * S / 2, 5.5 * sf * S
+            top, low = 4 * sf * S, 15 * sf * S
+            pd.rounded_rectangle((cx - hw, top, cx + hw, low), radius=3 * sf * S, fill=255)
+            pd.polygon([(cx - hw, low - 2 * sf * S), (cx + hw, low - 2 * sf * S), (cx, low + 6 * sf * S)], fill=255)
+            pin = pin.resize((w, h), Image.LANCZOS)
+            img.paste(Image.new("RGBA", (w, h), c + (255,)), (0, 0), pin)
+            self._icons[key] = ImageTk.PhotoImage(img)
+        return self._icons[key]
 
     def _ed_header_buttons(self, k, g):
         """{name: (x, y)} of the round buttons in track k's header, right to left: add, mute, remove."""
@@ -3546,7 +4625,7 @@ class App(ctk.CTk, *_DND_BASE):
         else:
             extra = bool(self.ed_waves.get(path))
         key = (k[0] if k != "t" else "t", path, round(part["a"], 3), round(part["b"], 3), cw, h, lane_col, extra,
-               self._ed_color(ACCENT))
+               self._ed_color(VIOLET), self._ed_color(AUDIO))
         ph = cache.get(key)
         if ph is None:
             if len(cache) > 400:
@@ -3585,11 +4664,19 @@ class App(ctk.CTk, *_DND_BASE):
         step = next((s for s in (0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200)
                      if (g["x1"] - g["x0"]) * s / span >= 70 * sf), 1200)
         t = -(-self.ed_scroll // step) * step  # first tick inside the view
+        minor = self._ed_color(BORDER_STRONG)
+        tm = t - step
+        while tm <= self.ed_scroll + span:  # four quiet minor ticks between labelled ones
+            for q in (0.2, 0.4, 0.6, 0.8):
+                xm = self._ed_x(tm + step * q)
+                if g["x0"] <= xm <= g["x1"]:
+                    cv.create_line(xm, g["rh"] - 3 * sf, xm, g["rh"], fill=minor, tags=("ruler",))
+            tm += step
         while t <= self.ed_scroll + span:
             x = self._ed_x(t)
-            cv.create_line(x, g["rh"] - 6 * sf, x, g["rh"], fill=faint)
+            cv.create_line(x, g["rh"] - 7 * sf, x, g["rh"], fill=faint, tags=("ruler",))
             cv.create_text(x + 3 * sf, g["rh"] - 8 * sf, text=fmt_clock(t, step < 1), anchor="sw", fill=faint,
-                           font=font)
+                           font=font, tags=("ruler",))
             t += step
         # tracks: lane, name and the header buttons
         self.ed_strip_photos = []
@@ -3600,16 +4687,15 @@ class App(ctk.CTk, *_DND_BASE):
             cv.create_image(g["x0"] - 4 * sf, y0, image=ph, anchor="nw")
             mid = (y0 + y1) // 2
             is_v = k[0] == "v"
+            tint = self._ed_color(VIOLET_TEXT if k == "t" else AMBER if k == "s" else ACCENT_TEXT if is_v else AUDIO)
             cv.create_image(8 * sf, mid, image=self._ed_icon_photo(
-                "video" if is_v else "cc" if k == "s" else "text" if k == "t" else "music", int(13 * sf), muted),
+                "video" if is_v else "cc" if k == "s" else "text" if k == "t" else "music", int(13 * sf), tint),
                 anchor="w")
             cv.create_text(26 * sf, mid, anchor="w", fill=self._ed_color(TEXT2), font=fsemi,
                            text=self._ed_track_name(k))
             if k == "s":
                 bx, by = self._ed_header_buttons(k, g)["remove"]
-                rr = 8 * sf
-                cv.create_oval(bx - rr, by - rr, bx + rr, by + rr, outline="", fill=self._ed_color(HOVER))
-                cv.create_image(bx, by, image=self._ed_icon_photo("close", int(10 * sf), muted))
+                cv.create_image(bx, by, image=self._ed_disc(8 * sf, self._ed_color(HOVER), "close", int(9 * sf), muted))
                 fill, ink = self._ed_color(AMBER_SOFT), self._ed_color(AMBER)
                 for a, b, text in getattr(self, "ed_cues", []):
                     xa, xb = self._ed_x(a) + 1, self._ed_x(b) - 1
@@ -3628,19 +4714,15 @@ class App(ctk.CTk, *_DND_BASE):
             off = self.ed["mute"] if k == "v" else False if k == "t" else E.lane(self.ed, k)["mute"]
             for name, (bx, by) in self._ed_header_buttons(k, g).items():
                 if name == "add":
-                    cv.create_oval(bx - r, by - r, bx + r, by + r, fill=self._ed_color(ACCENT_SOFT), outline="")
-                    cv.create_image(bx, by, image=self._ed_icon_photo("plus", int(12 * sf),
-                                                                      self._ed_color(ACCENT_TEXT)))
+                    cv.create_image(bx, by, image=self._ed_disc(r, self._ed_color(ACCENT_SOFT), "plus", int(11 * sf),
+                                                                self._ed_color(ACCENT_TEXT)))
                 elif name == "mute":
-                    cv.create_oval(bx - r, by - r, bx + r, by + r, outline="",
-                                   fill=self._ed_color(RED_SOFT if off else HOVER))
-                    cv.create_image(bx, by, image=self._ed_icon_photo("speaker_off" if off else "speaker",
-                                                                      int(13 * sf),
-                                                                      self._ed_color(RED if off else TEXT2)))
+                    cv.create_image(bx, by, image=self._ed_disc(
+                        r, self._ed_color(RED_SOFT if off else HOVER), "speaker_off" if off else "speaker",
+                        int(12 * sf), self._ed_color(RED if off else TEXT2)))
                 else:
-                    rr = 8 * sf
-                    cv.create_oval(bx - rr, by - rr, bx + rr, by + rr, outline="", fill=self._ed_color(HOVER))
-                    cv.create_image(bx, by, image=self._ed_icon_photo("close", int(10 * sf), muted))
+                    cv.create_image(bx, by, image=self._ed_disc(8 * sf, self._ed_color(HOVER), "close", int(9 * sf),
+                                                                muted))
             if not E.track(self.ed, k):
                 tip = ("Click + to add a title or any text on the picture" if k == "t" else
                        "Empty track. Click + to add music or a sound" if not is_v else
@@ -3655,7 +4737,8 @@ class App(ctk.CTk, *_DND_BASE):
         links = ([("video", "+  Add video track")] if self.ed_info["has_video"] else []) + [
             ("audio", "+  Add audio track")]
         for kind, text in links:
-            cv.create_text(x, (ay0 + ay1) // 2, anchor="w", fill=self._ed_color(ACCENT_TEXT), font=fsemi, text=text)
+            cv.create_text(x, (ay0 + ay1) // 2, anchor="w", fill=self._ed_color(ACCENT_TEXT), font=fsemi, text=text,
+                           tags=("bottom",))
             mk = (fsemi, text)
             wtxt = self.__dict__.setdefault("_measures", {}).get(mk)
             if wtxt is None:
@@ -3685,21 +4768,23 @@ class App(ctk.CTk, *_DND_BASE):
             self.ed_strip_photos.append(ph)
             cv.create_image(xa, y0, image=ph, anchor="nw")
             if k[0] == "a":
+                aud_ink = self._ed_color(AUDIO_TEXT)
                 cv.create_text(xa + 6 * sf, y0 + 2 * sf, anchor="nw", text=shorten(c.get("name", ""), 40),
-                               fill=self._ed_color(ACCENT_TEXT), font=font)
+                               fill=aud_ink, font=font)
                 fin, fout = c.get("fin", 0), c.get("fout", 0)
+                aud = self._ed_color(AUDIO)
                 if fin and not cut_l:
-                    cv.create_line(xa, y1 - 2, self._ed_x(c["at"] + fin), y0 + 15 * sf, fill=acc, width=2)
+                    cv.create_line(xa, y1 - 2, self._ed_x(c["at"] + fin), y0 + 15 * sf, fill=aud, width=2)
                 if fout and not cut_r:
-                    cv.create_line(self._ed_x(end - fout), y0 + 15 * sf, xa + cw, y1 - 2, fill=acc, width=2)
+                    cv.create_line(self._ed_x(end - fout), y0 + 15 * sf, xa + cw, y1 - 2, fill=aud, width=2)
                 if c.get("vol", 1.0) != 1.0 and cw > 70 * sf:
                     cv.create_text(xa + cw - 6 * sf, y0 + 2 * sf, anchor="ne", text=f"{c['vol'] * 100:.0f}%",
-                                   fill=self._ed_color(ACCENT_TEXT), font=font)
+                                   fill=aud_ink, font=font)
             elif k == "t":
                 room = int((cw - 10 * sf) / (6.2 * sf))
                 if room >= 2:
                     first = (c.get("text") or "").strip().split("\n")[0] or "(empty)"
-                    cv.create_text(xa + 6 * sf, (y0 + y1) / 2, anchor="w", fill=self._ed_color(GREEN), font=fsemi,
+                    cv.create_text(xa + 9 * sf, (y0 + y1) / 2, anchor="w", fill=self._ed_color(VIOLET_TEXT), font=fsemi,
                                    text=first if len(first) <= room else first[:max(room - 1, 1)] + "…")
             elif c.get("muted") and cw > 26 * sf:
                 cv.create_oval(xa + 4 * sf, y0 + 4 * sf, xa + 22 * sf, y0 + 22 * sf, fill="#0E1116", outline="")
@@ -3721,16 +4806,15 @@ class App(ctk.CTk, *_DND_BASE):
                 if not g["x0"] <= bx <= g["x1"]:
                     continue
                 on = id(self.ed["clips"][q]) in have
-                cv.create_oval(bx - rb, by - rb, bx + rb, by + rb, outline=card if on else self._ed_color(BORDER_STRONG),
-                               width=2 if on else 1, fill=acc if on else self._ed_color(CARD))
-                cv.create_image(bx, by, image=self._ed_icon_photo("transition", int(10 * sf),
-                                                                  "#FFFFFF" if on else muted))
+                cv.create_image(bx, by, image=self._ed_disc(
+                    rb, acc if on else card, "transition", int(10 * sf), self._ed_color(ON_ACCENT) if on else muted,
+                    ring=card if on else self._ed_color(BORDER_STRONG)))
                 self.ed_cut_badges.append((bx, by, q))
         # snapping guide while dragging
         if self.ed_snap is not None and self.ed_drag:
             xs = self._ed_x(self.ed_snap)
             if g["x0"] <= xs <= g["x1"]:
-                last = list(g["rows"].values())[-1][1]
+                last = min(list(g["rows"].values())[-1][1], g["view"][1])
                 cv.create_line(xs, g["rh"] - 4, xs, last + 4, fill=self._ed_color(AMBER), width=2, dash=(4, 3))
         # scrollbar, when zoomed in
         sy0, sy1 = g["sb"]
@@ -3740,10 +4824,26 @@ class App(ctk.CTk, *_DND_BASE):
             ta = g["x0"] + w * self.ed_scroll / view
             tb = max(ta + 24 * sf, g["x0"] + w * (self.ed_scroll + self._ed_span()) / view)
             cv.create_line(g["x0"], (sy0 + sy1) / 2, g["x1"], (sy0 + sy1) / 2, fill=self._ed_color(HOVER),
-                           width=int(sy1 - sy0), capstyle="round")
+                           width=int(sy1 - sy0), capstyle="round", tags=("bottom",))
             cv.create_line(ta, (sy0 + sy1) / 2, tb, (sy0 + sy1) / 2, fill=self._ed_color(BORDER_STRONG),
-                           width=int(sy1 - sy0), capstyle="round")
+                           width=int(sy1 - sy0), capstyle="round", tags=("bottom",))
             self.ed_sb_thumb = (ta, tb)
+        if g["vmax"]:  # tracks scrolled up or down: hide what's outside the track area, show where we are
+            vt, vb = g["view"]
+            w = cv.winfo_width()
+            cv.create_rectangle(0, 0, w, vt - 1, fill=card, outline="", tags=("cover",))
+            cv.create_rectangle(0, vb, w, g["h"] + 2, fill=card, outline="", tags=("cover",))
+            cv.tag_raise("cover")
+            cv.tag_raise("ruler")
+            cv.tag_raise("bottom")
+            full = (vb - vt) + g["vmax"]
+            ya = vt + (vb - vt) * self.ed_vscroll / full
+            yb = vt + (vb - vt) * (self.ed_vscroll + vb - vt) / full
+            xv = w - 5 * sf
+            cv.create_line(xv, vt + 2, xv, vb - 2, fill=self._ed_color(HOVER), width=int(5 * sf), capstyle="round")
+            cv.create_line(xv, ya + 2, xv, max(yb - 2, ya + 18 * sf), fill=self._ed_color(BORDER_STRONG),
+                           width=int(5 * sf), capstyle="round")
+            self.ed_vsb = (xv, ya, yb)
         self._ed_draw_playhead()
 
     def _ed_draw_playhead(self):
@@ -3756,17 +4856,21 @@ class App(ctk.CTk, *_DND_BASE):
             self._ed_draw_timeline()  # draws the playhead again
             return
         g = self._ed_geo()
-        sf, col = g["sf"], self._ed_color(TEXT)
-        last = list(g["rows"].values())[-1][1]
+        sf, col = g["sf"], self._ed_color(PLAYHEAD)
+        last = min(list(g["rows"].values())[-1][1], g["view"][1])
         xp = self._ed_x(self.ed_t)
         if not g["x0"] - 2 <= xp <= g["x1"] + 2:
             return
+        card = self._ed_color(CARD)
+        halo = "#%02x%02x%02x" % _mix(_rgb(card), _rgb(col), 0.28)  # a faint glow either side of the line
+        cv.create_line(xp, g["rh"], xp, last + 2, fill=halo, width=max(5, round(5 * sf)), tags=("ph",))
         cv.create_line(xp, g["rh"] - 2, xp, last + 2, fill=col, width=2, tags=("ph",))
-        cv.create_polygon(xp - 6 * sf, g["rh"] - 9 * sf, xp + 6 * sf, g["rh"] - 9 * sf, xp, g["rh"],
-                          fill=col, outline="", tags=("ph",))
+        cv.create_image(round(xp), g["rh"] + round(3 * sf), image=self._ed_pin(sf, col, card), anchor="s", tags=("ph",))
 
     def _ed_row(self, y):
         g = self._ed_geo()
+        if g["vmax"] and not g["view"][0] <= y < g["view"][1]:
+            return "add" if g["add"][0] <= y <= g["add"][1] else None
         for k, (y0, y1) in g["rows"].items():
             if y0 <= y <= y1:
                 return k
@@ -3783,6 +4887,9 @@ class App(ctk.CTk, *_DND_BASE):
             self._ed_stop_playback(show_frame=False)
         g = self._ed_geo()
         self.ed_snap_ph = self.ed_t
+        if g["vmax"] and e.x >= self.ed_tl.winfo_width() - 12 * g["sf"] and g["view"][0] <= e.y <= g["view"][1]:
+            self.ed_drag = ("vsb", e.y, self.ed_vscroll)
+            return
         if self.ed_zoom > 1.001 and g["sb"][0] - 3 <= e.y <= g["sb"][1] + 3 and e.x >= g["x0"]:
             ta, tb = getattr(self, "ed_sb_thumb", (0, 0))
             if not ta <= e.x <= tb:  # jump there, then drag
@@ -3859,6 +4966,14 @@ class App(ctk.CTk, *_DND_BASE):
             return
         kind = self.ed_drag[0]
         E = editor_engine
+        if kind == "vsb":
+            g = self._ed_geo()
+            vt, vb = g["view"]
+            full = (vb - vt) + g["vmax"]
+            self.ed_vscroll = min(max(self.ed_drag[2] + (e.y - self.ed_drag[1]) * full / max(vb - vt, 1), 0),
+                                  g["vmax"])
+            self._ed_draw_timeline()
+            return
         if kind == "sb":
             g = self._ed_geo()
             self.ed_scroll = self.ed_drag[2] + (e.x - self.ed_drag[1]) * self._ed_view_len() / max(g["x1"] - g["x0"], 1)
@@ -4194,6 +5309,7 @@ class App(ctk.CTk, *_DND_BASE):
         self._ed_sync_controls()
         self._ed_timeline_resized()
         if undoable:
+            self.ed_acc_toggle("subs", force=True)
             self.show_toast(f"Subtitles added: {len(cues)} lines. They follow your cuts and moves.", 4000)
 
     def ed_remove_subs(self):
@@ -4215,14 +5331,147 @@ class App(ctk.CTk, *_DND_BASE):
         c = E.track(self.ed, sel[0])[sel[1]]
         return c if sel[0][0] == "a" or E.clip_has_sound(self.ed_info, c) else None
 
+    # ---- the tool sections on the right fold open one at a time
+    def _ed_acc_section(self, tools, key, title, icon):
+        card = self.card(tools, corner_radius=16)
+        card.pack(fill="x", pady=(0, 8), padx=(0, 6))
+        card.grid_columnconfigure(0, weight=1)
+        head = ctk.CTkFrame(card, fg_color="transparent", corner_radius=12, height=50, border_width=0,
+                            border_color=ACCENT)
+        head.grid(row=0, column=0, sticky="we", padx=4, pady=4)
+        head.grid_propagate(False)
+        head.grid_columnconfigure(2, weight=1)
+        head.grid_rowconfigure(0, weight=1)
+        ic = ctk.CTkLabel(head, text="", image=self.orb(icon, 30, "violet" if key in ("text", "look") else "cyan"),
+                          width=30)
+        ic.grid(row=0, column=0, padx=(10, 12))
+        name = ctk.CTkLabel(head, text=title, font=self.F["body_semi"], text_color=TEXT2, anchor="w")
+        name.grid(row=0, column=1, sticky="w")
+        summary = ctk.CTkLabel(head, text="", font=self.F["small"], text_color=MUTED, anchor="e")
+        summary.grid(row=0, column=2, sticky="e", padx=(10, 6))
+        chev = ctk.CTkLabel(head, text="", image=self.icon("chev_down", 12, MUTED), width=16)
+        chev.grid(row=0, column=3, padx=(2, 12))
+        body = ctk.CTkFrame(card, fg_color="transparent")
+        body.grid_columnconfigure(0, weight=1)
+        body.card = card
+        self.ed_acc[key] = {"card": card, "head": head, "body": body, "name": name, "summary": summary,
+                            "chev": chev, "text": None}
+        tk.Frame.configure(head, takefocus=1)
+        for w in (head, ic, name, summary, chev):
+            w.bind("<Button-1>", lambda e, k=key: self.ed_acc_toggle(k))
+            w.bind("<Enter>", lambda e, k=key: self._ed_acc_hover(k, True))
+            w.bind("<Leave>", lambda e, k=key: self._ed_acc_hover(k, False))
+            if w is head:
+                tk.Frame.configure(head, cursor="hand2")
+                head._canvas.configure(cursor="hand2")
+            else:
+                w.configure(cursor="hand2")
+        head.bind("<Return>", lambda e, k=key: self.ed_acc_toggle(k) or "break")
+        head.bind("<space>", lambda e, k=key: self.ed_acc_toggle(k) or "break")
+        head.bind("<FocusIn>", lambda e: head.configure(border_width=2), add="+")
+        head.bind("<FocusOut>", lambda e: head.configure(border_width=0), add="+")
+        return body
+
+    def _ed_acc_hover(self, key, on):
+        s = self.ed_acc[key]
+        if not on:  # still inside the header (moving between its parts)?
+            x, y = self.winfo_pointerxy()
+            w = self.winfo_containing(x, y)
+            if w is not None and str(w).startswith(str(s["head"])):
+                return
+        s["head"].configure(fg_color=HOVER if on else "transparent")
+
+    def ed_acc_toggle(self, key, force=False):
+        """Open a tool section (closing the open one), or close it when it's open already.
+        force: open it even if it's open (used when the app opens a section by itself)."""
+        if not hasattr(self, "ed_acc"):
+            return
+        if key is not None and key not in self.ed_acc:
+            return
+        if key == self.ed_acc_open and not force:
+            key = None
+        if key == "clip" and self.ed_acc_open != "clip":
+            self.ed_acc_before = self.ed_acc_open
+        old = self.ed_acc_open
+        if old == key:
+            return
+        if old in self.ed_acc:
+            s = self.ed_acc[old]
+            s["body"].grid_forget()
+            s["card"].configure(border_color=BORDER)
+            s["name"].configure(text_color=TEXT2)
+            s["chev"].configure(image=self.icon("chev_down", 12, MUTED))
+        self.ed_acc_open = key
+        if key:
+            s = self.ed_acc[key]
+            s["body"].grid(row=1, column=0, sticky="we", pady=(0, 8))
+            s["card"].configure(border_color=OPEN_EDGE)
+            s["name"].configure(text_color=TEXT)
+            s["chev"].configure(image=self.icon("chev_up", 12, ACCENT_TEXT))
+            self.after(30, lambda: self._ed_acc_reveal(key))
+
+    def _ed_acc_reveal(self, key):
+        """Scroll the tools so the open section's header is in view."""
+        try:
+            if key != self.ed_acc_open:
+                return
+            self.ed_tools.update_idletasks()
+            cv = self.ed_tools._parent_canvas
+            card = self.ed_acc[key]["card"]
+            if not card.winfo_ismapped():
+                return
+            total = max((cv.bbox("all") or (0, 0, 0, 1))[3], 1)
+            top, bottom = cv.yview()
+            y0 = card.winfo_y() / total
+            y1 = (card.winfo_y() + card.winfo_height()) / total
+            if y0 < top or y1 > bottom:
+                cv.yview_moveto(max(0.0, y0))
+        except (AttributeError, tk.TclError, KeyError):
+            pass
+
+    def _ed_acc_summaries(self):
+        """The short line on each section header saying what's set (labels change only when the text does)."""
+        if not getattr(self, "ed_acc", None) or not self.ed:
+            return
+        e, info, E = self.ed, self.ed_info, editor_engine
+        texts = len(e.get("texts") or [])
+        sub = e.get("subs")
+        look = any(e.get(k) for k in ("brightness", "contrast", "saturation"))
+        crop = e["aspect"] if e["aspect"] != "Original" else "Original"
+        if e["rotate"] % 360:
+            crop += f" · {e['rotate'] % 360}°"
+        if e["mirror"]:
+            crop += " · flipped"
+        sound = "muted" if e.get("mute") else f"{e['volume'] * 100:.0f}%"
+        out = {
+            "text": "No picture" if not info["has_video"] else f"{texts} on the timeline" if texts else "None",
+            "crop": crop if info["has_video"] else "No picture",
+            "sound": f"{e['speed']:g}×  ·  {sound}",
+            "subs": ("No picture" if not info["has_video"] else "None" if not sub else
+                     f"{shorten(sub['name'], 14)} · {'burned in' if sub.get('mode') == E.SUB_MODES[0] else 'track'}"),
+            "look": "Adjusted" if look else "Original",
+        }
+        c = self._ed_sound_clip() if self.ed_sel else None
+        if c is not None:
+            name = c.get("name") or os.path.basename(c.get("path") or info["path"])
+            out["clip"] = f"{self._ed_track_name(self.ed_sel[0])} · {shorten(name, 12)}"
+        for k, text in out.items():
+            s = self.ed_acc.get(k)
+            if s and s["text"] != text:
+                s["text"] = text
+                s["summary"].configure(text=text)
+
     def _ed_sync_clip(self):
         c = self._ed_sound_clip()
         card = self.ed_clip_card
         if c is None:
-            card.pack_forget()
+            if card.winfo_manager():
+                card.pack_forget()
+                if self.ed_acc_open == "clip":  # back to what was open before
+                    self.ed_acc_toggle(self.ed_acc_before if self.ed_acc_before != "clip" else None, force=True)
             return
         if not card.winfo_ismapped():
-            card.pack(fill="x", pady=(0, 12), padx=(0, 6), before=self.ed_text_card)
+            card.pack(fill="x", pady=(0, 8), padx=(0, 6), before=self.ed_text_card)
         sel = self.ed_sel
         name = c.get("name") or os.path.basename(c.get("path") or self.ed_info["path"])
         self.ed_clip_name.configure(text=f"{self._ed_track_name(sel[0])}  ·  {shorten(name, 30)}")
@@ -4426,10 +5675,7 @@ class App(ctk.CTk, *_DND_BASE):
 
     def ed_focus_text(self, select=False):
         box = self.ed_text_box
-        try:
-            self.ed_tools._parent_canvas.yview_moveto(0)
-        except (AttributeError, tk.TclError):
-            pass
+        self.ed_acc_toggle("text", force=True)
         box.focus_set()
         if select:
             box.tag_add("sel", "1.0", "end-1c")
@@ -4619,6 +5865,7 @@ class App(ctk.CTk, *_DND_BASE):
         self._ed_push(None)
         key = E.add_video_track(self.ed) if kind == "video" else E.add_audio_track(self.ed)
         self._ed_timeline_resized()
+        self._ed_reveal_row(key)
         if kind == "video":
             self.show_toast(f"Added {self._ed_track_name(key)}. Its clips play on top of the tracks below.")
 
@@ -4918,6 +6165,7 @@ class App(ctk.CTk, *_DND_BASE):
         e, info = self.ed, self.ed_info
         if not e:
             return
+        self._ed_acc_summaries()
         E = editor_engine
         L = E.timeline_end(e)
         self.ed_cues = E.timed_cues(info, e) if info["has_video"] else []
@@ -4941,9 +6189,15 @@ class App(ctk.CTk, *_DND_BASE):
         self.ed_keep.configure(text="   ·   ".join(parts))
         key = (self.ed_sel, len(e.get("texts") or []), id(e))
         if key != getattr(self, "ed_text_key", None):  # the selection changed: show it in the Text card
-            self.ed_text_key = key
+            sel_changed = key[0] != getattr(self, "ed_acc_sel", None) and key[2] == getattr(self, "ed_acc_eid", None)
+            self.ed_acc_sel, self.ed_acc_eid = key[0], key[2]
             self._ed_sync_text()
             self._ed_sync_clip()
+            if sel_changed and self.ed_sel:  # a clip was picked: show its tools
+                if self.ed_sel[0] == "t":
+                    self.ed_acc_toggle("text", force=True)
+                elif self.ed_clip_card.winfo_manager():
+                    self.ed_acc_toggle("clip", force=True)
         sel = self.ed_sel
         if sel and sel[1] < len(E.track(e, sel[0])):
             c = E.track(e, sel[0])[sel[1]]
@@ -5051,7 +6305,7 @@ class App(ctk.CTk, *_DND_BASE):
         self.ed_play_state = {"start_T": self.ed_t, "len": st["length"], "frames": frames,
                               "size": st["video"][1:] if st["video"] else None, "clock": None,
                               "began": time.monotonic(), "ended": not st["video"], "shown": -1}
-        self.ed_play_btn.configure(text="Pause", image=self.icon("pause", 14, ACCENT_TEXT, nudge=1))
+        self.ed_play_btn.configure(text="Pause", image=self.icon("pause", 14, VIOLET_TEXT, nudge=1))
         self.ed_in_gap = False
         self._ed_play_tick()
 
@@ -5136,7 +6390,7 @@ class App(ctk.CTk, *_DND_BASE):
             self.ed_play_job = None
         self._ed_kill_procs()
         if was:
-            self.ed_play_btn.configure(text="Play", image=self.icon("play", 14, ACCENT_TEXT, nudge=1))
+            self.ed_play_btn.configure(text="Play", image=self.icon("play", 14, VIOLET_TEXT, nudge=1))
             if show_frame and self.ed:
                 self._ed_seek(self.ed_t)
 
@@ -5223,37 +6477,31 @@ class App(ctk.CTk, *_DND_BASE):
                              "Finished downloads will appear here." if not q else "Try a different search."
                              ).pack(pady=(110, 0))
             return
-        box = self.card(self.history_list)
-        box.pack(fill="x", padx=(0, 8))
-        box.grid_columnconfigure(0, weight=1)
         for i, h in enumerate(items[:150]):
-            if i:
-                ctk.CTkFrame(box, height=1, fg_color=BORDER, corner_radius=0).grid(row=2 * i - 1, column=0,
-                                                                                   sticky="we", padx=18)
             exists = bool(h.get("path")) and os.path.exists(h["path"])
-            row = ctk.CTkFrame(box, fg_color="transparent")
-            row.grid(row=2 * i, column=0, sticky="we", padx=6, pady=4)
+            row = self.card(self.history_list, corner_radius=16)
+            row.pack(fill="x", padx=(0, 10), pady=(0, 8))
             row.grid_columnconfigure(1, weight=1)
             summ = h.get("summary") or ""
             kind_icon = "music" if summ.startswith("Audio") else "scissors" if summ.startswith("Edit") else "video"
-            self.icon_tile(row, kind_icon, 42, INPUT, MUTED, 11).grid(
-                row=0, column=0, rowspan=2, padx=(12, 14), pady=10)
+            ctk.CTkLabel(row, text="", image=self.orb(kind_icon, 44, "violet" if kind_icon == "music" else "cyan")
+                         ).grid(row=0, column=0, rowspan=2, padx=(14, 14), pady=12)
             ctk.CTkLabel(row, text=shorten(h.get("title"), 80), font=self.F["h3"], anchor="w", height=20).grid(
-                row=0, column=1, sticky="we", pady=(12, 0))
+                row=0, column=1, sticky="we", pady=(14, 0))
             meta = ctk.CTkFrame(row, fg_color="transparent")
-            meta.grid(row=1, column=1, sticky="w", pady=(2, 12))
+            meta.grid(row=1, column=1, sticky="w", pady=(3, 14))
             ctk.CTkLabel(meta, text=f"{h.get('date', '')}   ·   {fmt_bytes(h.get('size'))}   ·   "
                                     f"{h.get('summary', '')}", font=self.F["small"], text_color=MUTED,
                          height=18).pack(side="left")
             if not exists:
                 ctk.CTkLabel(meta, text="FILE MISSING", font=self.F["caption"], text_color=RED, fg_color=RED_SOFT,
-                             corner_radius=6, height=20).pack(side="left", padx=10, ipadx=6)
+                             corner_radius=9, height=20).pack(side="left", padx=10, ipadx=6)
             bf = ctk.CTkFrame(row, fg_color="transparent")
-            bf.grid(row=0, column=2, rowspan=2, padx=(10, 12))
-            play = self.soft(bf, "Play", lambda p=h.get("path"): open_path(p), "play", height=32)
+            bf.grid(row=0, column=2, rowspan=2, padx=(10, 14))
+            play = self.soft(bf, "Play", lambda p=h.get("path"): open_path(p), "play", height=34, corner_radius=17)
             if not exists:
                 play.configure(state="disabled")
-            play.pack(side="left", padx=(0, 4))
+            play.pack(side="left", padx=(0, 6))
             row_btns = []
             if exists and editor_engine.available():
                 row_btns.append(("scissors", "Edit in the Editor", lambda p=h.get("path"): self.ed_load(p)))
@@ -5263,8 +6511,8 @@ class App(ctk.CTk, *_DND_BASE):
                              ("retry", "Download again", lambda u=h.get("url"): self._redownload(u))]
             row_btns.append(("close", "Remove from history", lambda e=h: self._delete_history(e)))
             for ic, tip, cmd in row_btns:
-                self.ghost(bf, "", cmd, ic, color=MUTED, height=32, border=False, tip=tip).pack(side="left",
-                                                                                                padx=1)
+                self.ghost(bf, "", cmd, ic, color=MUTED, height=34, width=34, border=False, tip=tip,
+                           corner_radius=17).pack(side="left", padx=1)
 
     def _redownload(self, url):
         self.url_entry.delete(0, "end")
@@ -5295,14 +6543,22 @@ class App(ctk.CTk, *_DND_BASE):
         body.grid_columnconfigure(0, weight=1)
         sections = []
 
+        icons = {"Appearance": "sparkle", "Downloads": "download", "Behaviour": "settings", "Sign-in": "key",
+                 "Download engine": "bolt", "Privacy": "shield", "About": "info"}
+
         def section(title, desc):
             c = self.card(body)
-            c.grid(row=len(sections), column=0, sticky="we", pady=(0, 14), padx=(0, 8))
+            c.grid(row=len(sections), column=0, sticky="we", pady=(0, 16), padx=(0, 10))
             c.grid_columnconfigure(0, weight=1)
-            ctk.CTkLabel(c, text=title, font=self.F["title"], anchor="w").grid(row=0, column=0, columnspan=2,
-                                                                               sticky="w", padx=24, pady=(20, 0))
-            ctk.CTkLabel(c, text=desc, font=self.F["small"], text_color=MUTED, anchor="w").grid(
-                row=1, column=0, columnspan=2, sticky="w", padx=24, pady=(2, 10))
+            head = ctk.CTkFrame(c, fg_color="transparent")
+            head.grid(row=0, column=0, columnspan=2, sticky="we", padx=22, pady=(20, 12))
+            ctk.CTkLabel(head, text="", image=self.orb(icons.get(title, "settings"), 40,
+                                                       "violet" if len(sections) % 2 else "cyan")).pack(side="left")
+            names = ctk.CTkFrame(head, fg_color="transparent")
+            names.pack(side="left", padx=(14, 0))
+            ctk.CTkLabel(names, text=title, font=self.F["title"], anchor="w", height=22).pack(anchor="w")
+            ctk.CTkLabel(names, text=desc, font=self.F["small"], text_color=MUTED, anchor="w", height=18).pack(
+                anchor="w")
             c.next_row = 2
             sections.append(c)
             return c
@@ -5430,7 +6686,8 @@ class App(ctk.CTk, *_DND_BASE):
         )
         for name, text in points:
             r = c.next_row
-            self.icon_tile(c, name, 28, radius=8).grid(row=r, column=0, sticky="nw", padx=(24, 0), pady=6)
+            ctk.CTkLabel(c, text="", image=self.icon(name, 15, ACCENT_TEXT), width=28, height=28).grid(
+                row=r, column=0, sticky="nw", padx=(30, 0), pady=6)
             ctk.CTkLabel(c, text=text, font=self.F["body"], text_color=TEXT2, anchor="w", justify="left",
                          wraplength=760).grid(row=r, column=0, columnspan=2, sticky="w", padx=(66, 24), pady=6)
             c.next_row = r + 1
@@ -5450,6 +6707,8 @@ class App(ctk.CTk, *_DND_BASE):
     def _set_appearance(self, value):
         ctk.set_appearance_mode(value)
         self.save_settings()
+        if getattr(self, "ed_splitter_paint", None):
+            self.after(50, self.ed_splitter_paint)
         if self.ed:
             self.after(50, self._ed_changed)
 
@@ -5488,6 +6747,7 @@ class App(ctk.CTk, *_DND_BASE):
                 elif kind == "fetch_error" and ev[1] == self.fetch_token:
                     self.fetch_btn.configure(state="normal", text="Fetch")
                     self.set_status(f"Couldn't load this link: {ev[2]}", "error")
+                    self._fetch_failed(ev[2])
                 elif kind == "job_done":
                     self._on_job_done(ev[1])
                 elif kind.startswith("ed_") and ev[1] == self.ed_token:
@@ -5525,7 +6785,7 @@ class App(ctk.CTk, *_DND_BASE):
                 elif kind == "job_thumb":
                     job, img = ev[1], ev[2]
                     if job.widgets and job.widgets["thumb"].winfo_exists():
-                        job.thumb_img = ctk.CTkImage(rounded_image(img, 128, 72, 10), size=(128, 72))
+                        job.thumb_img = ctk.CTkImage(rounded_image(img, 176, 99, 12), size=(176, 99))
                         job.widgets["thumb"].configure(image=job.thumb_img)
                 elif kind == "update_done":
                     self.update_btn.configure(state="normal", text="Update yt-dlp")

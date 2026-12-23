@@ -3,7 +3,7 @@
 # YT Downloader
 
 A Windows app for downloading YouTube videos, Shorts, music and playlists, plus videos from about
-1,600 other websites, with a built-in video editor. **Version 2.0.0** ([changelog](CHANGELOG.md)).
+1,600 other websites, with a built-in video editor. **Version 3.0.0** ([changelog](CHANGELOG.md)).
 
 > Please only download videos you own or have permission to download.
 
