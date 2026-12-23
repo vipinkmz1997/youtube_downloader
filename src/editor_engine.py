@@ -352,6 +352,7 @@ def split_at(edit, T, t="v", i=None):
     if s - c["a"] < MIN_CLIP or c["b"] - s < MIN_CLIP:
         return None
     right = dict(c, a=s, at=round(c["at"] + (s - c["a"]) / sp, 3))
+    right.pop("tin", None)  # a transition belongs to the cut before the left half
     c["b"] = s
     track(edit, t).insert(i + 1, right)
     return i + 1
@@ -757,6 +758,39 @@ def _fades(edit, out_dur):
     return f
 
 
+# transitions at cuts between touching clips on the main video track: name -> ffmpeg xfade transition
+TRANSITIONS = {"Crossfade": "fade", "Fade to black": "fadeblack", "Fade to white": "fadewhite",
+               "Slide": "slideleft", "Wipe": "wipeleft", "Zoom": "zoomin", "Circle": "circleopen"}
+TRANSITION_LENGTHS = (0.5, 1.0, 2.0)
+
+
+def cut_transitions(edit):
+    """{id(clip): (xfade name, seconds)} for each main-track clip that has a usable transition into it:
+    the clip before it must touch it, and the length is cut down to fit both clips."""
+    out = {}
+    segs = segments(edit)
+    for j in range(1, len(segs)):
+        (k0, a), (k1, b) = segs[j - 1], segs[j]
+        tr = b.get("tin") if k1 == "clip" else None
+        if k0 != "clip" or not tr or tr.get("type") not in TRANSITIONS:
+            continue
+        d = min(float(tr.get("dur", 1.0)), clip_len(edit, a), clip_len(edit, b))
+        if d >= 0.1:
+            out[id(b)] = (TRANSITIONS[tr["type"]], round(d, 3))
+    return out
+
+
+def cuts(edit):
+    """[(time, index of the clip after the cut in edit["clips"])] for every cut between touching clips."""
+    clips = sorted(range(len(edit["clips"])), key=lambda i: edit["clips"][i]["at"])
+    out = []
+    for p, q in zip(clips, clips[1:]):
+        end = clip_end(edit, edit["clips"][p])
+        if abs(edit["clips"][q]["at"] - end) < 0.01:
+            out.append((end, q))
+    return out
+
+
 def segments(edit):
     """The video track as a list of ("clip", clip) and ("gap", seconds), covering the whole timeline."""
     out, pos = [], 0.0
@@ -849,33 +883,69 @@ def build_command(info, edit, out, preview=None, box=(960, 640)):
     main_snd = allow_a and not edit["mute"] and any(clip_has_sound(info, v) for k, v in segs if k == "clip")
     if not want_v and not main_snd:
         segs = []
-    cat = ""
+    trans = cut_transitions(edit) if segs else {}
+    # a transition is centred on the cut: the clip before runs on by half of it and the clip after starts
+    # half of it early (using more of the source where there is some, else holding the edge frame)
+    ext_in = [trans[id(v)][1] / 2 if k == "clip" and id(v) in trans else 0.0 for k, v in segs]
+    ext_out = ext_in[1:] + [0.0]
+    lens = []
     for j, (kind, val) in enumerate(segs):
         if kind == "clip":
             c, src = val, val["b"] - val["a"]
             L = src / sp
+            hb = min(ext_in[j] * sp, c["a"])  # source seconds available before the clip
+            ha = min(ext_out[j] * sp, max(c.get("src_dur", info["duration"]) - c["b"], 0.0))
+            pre, post = ext_in[j] - hb / sp, ext_out[j] - ha / sp  # held frames / silence still needed
+            full = src + hb + ha
+            Lx = L + ext_in[j] + ext_out[j]
             snd = main_snd and clip_has_sound(info, c)
             vi, ai = streams(c)
             if want_v or snd:
-                idx = add_input(c.get("path", info["path"]), c["a"], src)
+                idx = add_input(c.get("path", info["path"]), c["a"] - hb, full)
             if want_v:
-                g.append(f"[{idx}:{vi}]trim=duration={src:.3f},setpts={pts},{fit},fps={fps},format=yuv420p[v{j}]")
+                hold = (f",tpad=start_mode=clone:start_duration={pre:.3f}:stop_mode=clone:stop_duration={post:.3f}"
+                        if pre > 0.001 or post > 0.001 else "")
+                g.append(f"[{idx}:{vi}]trim=duration={full:.3f},setpts={pts},{fit},fps={fps},format=yuv420p{hold},"
+                         f"settb=AVTB[v{j}]")
             if main_snd:
                 if snd:
                     tempo = "," + ",".join(_atempo(sp)) if sp != 1.0 else ""
-                    g.append(f"[{idx}:{ai}]atrim=duration={src:.3f},asetpts=PTS-STARTPTS{tempo},{AFMT},"
-                             f"apad=whole_dur={L:.3f},atrim=end={L:.3f}[a{j}]")
+                    delay = f",adelay={int(round(pre * 1000))}:all=1" if pre > 0.001 else ""
+                    g.append(f"[{idx}:{ai}]atrim=duration={full:.3f},asetpts=PTS-STARTPTS{tempo},{AFMT}{delay},"
+                             f"apad=whole_dur={Lx:.3f},atrim=end={Lx:.3f}[a{j}]")
                 else:
-                    g.append(f"anullsrc=r={AUDIO_RATE}:cl={AUDIO_LAYOUT},atrim=duration={L:.3f},{AFMT}[a{j}]")
+                    g.append(f"anullsrc=r={AUDIO_RATE}:cl={AUDIO_LAYOUT},atrim=duration={Lx:.3f},{AFMT}[a{j}]")
+            lens.append(Lx)
         else:
             if want_v:
-                g.append(f"color=c=black:s={W}x{H}:r={fps}:d={val:.3f},setsar=1,format=yuv420p[v{j}]")
+                g.append(f"color=c=black:s={W}x{H}:r={fps}:d={val:.3f},setsar=1,format=yuv420p,settb=AVTB[v{j}]")
             if main_snd:
                 g.append(f"anullsrc=r={AUDIO_RATE}:cl={AUDIO_LAYOUT},atrim=duration={val:.3f},{AFMT}[a{j}]")
-        cat += (f"[v{j}]" if want_v else "") + (f"[a{j}]" if main_snd else "")
-    if segs:
+            lens.append(val)
+    if segs and not trans:
+        cat = "".join((f"[v{j}]" if want_v else "") + (f"[a{j}]" if main_snd else "") for j in range(len(segs)))
         outs = ("[vc]" if want_v else "") + ("[vca]" if main_snd else "")
         g.append(f"{cat}concat=n={len(segs)}:v={int(want_v)}:a={int(main_snd)}{outs}")
+    elif segs:  # join piece by piece: a transition where there is one, else a plain join
+        vcur, acur, acc = "[v0]", "[a0]", lens[0]
+        for j in range(1, len(segs)):
+            last = j == len(segs) - 1
+            vo, ao = ("[vc]", "[vca]") if last else (f"[vj{j}]", f"[aj{j}]")
+            t = trans.get(id(segs[j][1])) if segs[j][0] == "clip" else None
+            if t:
+                name, d = t
+                if want_v:
+                    g.append(f"{vcur}[v{j}]xfade=transition={name}:duration={d:.3f}:offset={acc - d:.3f}{vo}")
+                if main_snd:
+                    g.append(f"{acur}[a{j}]acrossfade=d={d:.3f}:c1=tri:c2=tri{ao}")
+                acc += lens[j] - d
+            else:
+                if want_v:
+                    g.append(f"{vcur}[v{j}]concat=n=2:v=1:a=0{vo}")
+                if main_snd:
+                    g.append(f"{acur}[a{j}]concat=n=2:v=0:a=1{ao}")
+                acc += lens[j]
+            vcur, acur = vo, ao
 
     # higher video tracks: each clip is laid over the picture below while it plays
     base, n = "[vc]", 0

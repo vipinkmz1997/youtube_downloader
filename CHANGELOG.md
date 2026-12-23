@@ -15,6 +15,9 @@
   after it). Drag a selected clip's edges to trim it
 - **Add audio** (the + on the audio track): music or any sound file, with its waveform. Move, trim, split and
   delete it like a video clip, with its own volume
+- **Transitions:** every cut between touching clips on Video 1 shows a small badge; click it (or right-click the
+  clip after the cut) to pick Crossfade, Fade to black, Fade to white, Slide, Wipe, Zoom or Circle, a length of
+  0.5, 1 or 2 seconds, or use it on every cut. The sound crossfades too, and the video keeps its length
 - **Text and titles:** Add text (or press T) puts text on the picture at the playhead, on its own Text lane at the
   top of the timeline. Type it in the Text card, pick a size, style (Outline, Box, Shadow, Plain), colour and
   position, or drag it on the preview. Move, trim, split, duplicate or delete it on the timeline like a clip; it

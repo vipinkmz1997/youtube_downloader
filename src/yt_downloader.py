@@ -436,6 +436,9 @@ def _draw_icon(name, rgba, px):
         d.rounded_rectangle(P((6, 14), (94, 86)), radius=int(12 * k), outline=255, width=int(9 * k))
         d.polygon(P((16, 78), (40, 46), (58, 66), (68, 56), (86, 78)), fill=255)
         d.ellipse(P((60, 24), (76, 40)), fill=255)
+    elif name == "transition":
+        d.polygon(P((8, 16), (50, 50), (8, 84)), fill=255)
+        d.polygon(P((92, 16), (50, 50), (92, 84)), fill=255)
     elif name == "text":
         line([(14, 16), (86, 16)], 12)
         line([(50, 16), (50, 88)], 12)
@@ -840,7 +843,7 @@ class PopupMenu:
             row = ctk.CTkFrame(pad, fg_color="transparent", corner_radius=8, height=34, width=232)
             row.pack(fill="x")
             row.pack_propagate(False)
-            ctk.CTkLabel(row, text="", image=app.icon(it.get("icon") or "check", 15, col), width=20
+            ctk.CTkLabel(row, text="", image=app.icon(it["icon"], 15, col) if it.get("icon") else None, width=20
                          ).pack(side="left", padx=(10, 8))
             ctk.CTkLabel(row, text=it["label"], font=app.F["body"],
                          text_color=(RED if it.get("danger") else TEXT) if on else FAINT, anchor="w"
@@ -3502,6 +3505,22 @@ class App(ctk.CTk, *_DND_BASE):
                 for x in [x for x, cut in ((xa, cut_l), (xa + cw, cut_r)) if not cut]:
                     cv.create_rectangle(x - 4 * sf, y0 - 1, x + 4 * sf, y1 + 1, fill=acc, outline="")
                     cv.create_line(x, (y0 + y1) / 2 - 7 * sf, x, (y0 + y1) / 2 + 7 * sf, fill="#FFFFFF", width=2)
+        # transitions: a badge on every cut between touching clips on Video 1
+        self.ed_cut_badges = []
+        if "v" in g["rows"] and not (self.ed_drag and self.ed_drag[0] in ("move", "left", "right")):
+            have = E.cut_transitions(self.ed)
+            vy0, _ = g["rows"]["v"]
+            by, rb = vy0 + 12 * sf, 9 * sf
+            for T, q in E.cuts(self.ed):
+                bx = self._ed_x(T)
+                if not g["x0"] <= bx <= g["x1"]:
+                    continue
+                on = id(self.ed["clips"][q]) in have
+                cv.create_oval(bx - rb, by - rb, bx + rb, by + rb, outline=card if on else self._ed_color(BORDER_STRONG),
+                               width=2 if on else 1, fill=acc if on else self._ed_color(CARD))
+                cv.create_image(bx, by, image=self._ed_icon_photo("transition", int(10 * sf),
+                                                                  "#FFFFFF" if on else muted))
+                self.ed_cut_badges.append((bx, by, q))
         # snapping guide while dragging
         if self.ed_snap is not None and self.ed_drag:
             xs = self._ed_x(self.ed_snap)
@@ -3577,6 +3596,11 @@ class App(ctk.CTk, *_DND_BASE):
             if row:
                 self._ed_header_click(row, e.x, e.y, g)
             return
+        for bx, by, q in getattr(self, "ed_cut_badges", []):
+            if (e.x - bx) ** 2 + (e.y - by) ** 2 <= (11 * g["sf"]) ** 2:
+                self.ed_resume = False
+                self.ed_transition_menu(q, e.x_root, e.y_root)
+                return
         if row == "s":
             row = None  # the subtitles lane only moves the playhead
         view = self._ed_view_len()
@@ -3810,6 +3834,10 @@ class App(ctk.CTk, *_DND_BASE):
                 items.append({"label": "Separate audio", "icon": "music", "enabled": bool(has),
                               "hint": "" if has else "No sound",
                               "command": lambda: self.ed_separate_audio([(row, i)])})
+            if row == "v" and any(q == i for _, q in E.cuts(self.ed)):
+                cur = (c.get("tin") or {}).get("type")
+                items.append({"label": "Transition from the clip before", "icon": "transition",
+                              "hint": cur or "None", "command": lambda: self.ed_transition_menu(i, e.x_root, e.y_root)})
             items.append(None)
         items += [
             {"label": "Split at playhead", "icon": "split", "hint": "S" if inside else "Move playhead here",
@@ -3959,6 +3987,46 @@ class App(ctk.CTk, *_DND_BASE):
         self._ed_sync_controls()
         self._ed_timeline_resized()
         self.show_toast("Subtitles removed. Ctrl+Z brings them back.")
+
+    # ---- transitions
+    def ed_transition_menu(self, q, x_root, y_root):
+        """Choose the transition at the cut before main-track clip q."""
+        if self.ed_playing:
+            self._ed_stop_playback(show_frame=False)
+        E = editor_engine
+        cur = self.ed["clips"][q].get("tin") or {}
+        kind, dur = cur.get("type"), float(cur.get("dur", 1.0))
+        tick = "✓"
+        items = [{"label": "No transition", "icon": "close", "hint": tick if not kind else "",
+                  "command": lambda: self._ed_set_transition(q, None, dur)}, None]
+        for name in E.TRANSITIONS:
+            items.append({"label": name, "icon": "transition", "hint": tick if kind == name else "",
+                          "command": lambda n=name: self._ed_set_transition(q, n, dur)})
+        items.append(None)
+        for d in E.TRANSITION_LENGTHS:
+            items.append({"label": f"Length {d:g} s", "hint": tick if kind and abs(dur - d) < 0.01 else "",
+                          "enabled": bool(kind), "command": lambda d=d: self._ed_set_transition(q, kind, d)})
+        items += [None, {"label": "Use on every cut", "icon": "copy", "enabled": bool(kind),
+                         "hint": f"{len(E.cuts(self.ed))} cuts",
+                         "command": lambda: self._ed_set_transition(q, kind, dur, everywhere=True)}]
+        self.popup.show(x_root, y_root, items)
+
+    def _ed_set_transition(self, q, kind, dur, everywhere=False):
+        E = editor_engine
+        self._ed_push(None)
+        targets = [k for _, k in E.cuts(self.ed)] if everywhere else [q]
+        for k in targets:
+            if kind:
+                self.ed["clips"][k]["tin"] = {"type": kind, "dur": dur}
+            else:
+                self.ed["clips"][k].pop("tin", None)
+        self._ed_changed()
+        if kind:
+            got = E.cut_transitions(self.ed).get(id(self.ed["clips"][q]))
+            short = got and got[1] < dur - 0.01
+            self.show_toast(f"{kind} added{' on every cut' if everywhere else ''}"
+                            + (f", shortened to {got[1]:g} s to fit the clips" if short else "")
+                            + ". Press Play to see it.", 4000)
 
     # ---- text on the picture
     def _ed_text_sel(self):
