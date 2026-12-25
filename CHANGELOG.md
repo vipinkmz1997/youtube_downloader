@@ -2,6 +2,12 @@
 
 ## Next (in progress)
 
+- **Download later:** pick a time and the download starts then (while Clipcub is open).
+- **Watching:** follow a playlist or channel; new videos download by themselves. Pause one or all.
+- **Batch convert:** turn files on your PC into MP4, MKV, MP3, M4A or WAV, or make them smaller.
+- **Speed limit:** now one total for all downloads, changeable from the Queue while they run.
+- **One-file setup:** `installer/Clipcub-Setup.bat` downloads and installs Clipcub.
+
 - **New name: Clipcub.** The app does far more than YouTube downloads, so it has a name of its own.
   Installing it replaces YT Downloader and moves your settings, history and unfinished downloads across
 - **New icon:** a bear cub hugging a glowing film strip, drawn separately for every size so it stays crisp

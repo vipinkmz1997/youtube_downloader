@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 import tkinter.font as tkfont
 from concurrent.futures import ThreadPoolExecutor
@@ -87,6 +88,7 @@ def file_kind(path):
 SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
 HISTORY_FILE = os.path.join(DATA_DIR, "history.json")
 QUEUE_FILE = os.path.join(DATA_DIR, "unfinished.json")
+WATCH_FILE = os.path.join(DATA_DIR, "watching.json")
 
 
 def _locate_ffmpeg():
@@ -118,6 +120,8 @@ def _locate_ffmpeg():
 
 HAS_FFMPEG = _locate_ffmpeg()
 import editor_engine  # noqa: E402  (needs ffmpeg on PATH, set just above)
+import extras  # noqa: E402
+import extras_ui  # noqa: E402
 
 
 def _migrate_old_data():
@@ -185,6 +189,7 @@ DEFAULT_SETTINGS = {
     "appearance": "Dark",
     "max_concurrent": "2",
     "speed_limit_kb": "0",
+    "watch_hours": "6",
     "template": "Title",
     "cookies_browser": "None",
     "clipboard_watch": True,
@@ -1022,10 +1027,18 @@ class Job:
         self.dirty = True
         self.widgets = None
         self.rendered_status = None
+        self.start_at = None  # set for a scheduled download
+
+    def schedule(self, stamp):
+        self.start_at = stamp
+        self.status, self.phase = "scheduled", "Scheduled"
+        self.detail = f"Starts {extras_ui.when_text(stamp)}"
+        self.dirty = True
 
     def to_dict(self):
         return {"url": self.url, "title": self.title, "title_is_url": self.title_is_url,
-                "choices": self.choices, "progress": self.progress, "thumb_url": self.thumb_url}
+                "choices": self.choices, "progress": self.progress, "thumb_url": self.thumb_url,
+                "start_at": self.start_at}
 
     def remove_partials(self, thumbs_only=False):
         for p in list(self.partials):
@@ -1087,6 +1100,18 @@ class ExportJob(Job):
         return " · ".join(bits)
 
 
+class ConvertJob(ExportJob):
+    """A file on this PC being turned into another format."""
+
+    def __init__(self, source, fmt, size, out):
+        Job.__init__(self, "", os.path.basename(source), {"kind": "Edit", "folder": os.path.dirname(out)})
+        self.source, self.fmt, self.size, self.out = source, fmt, size, out
+        self.detail = "Waiting to convert"
+
+    def summary(self):
+        return f"Convert · {self.fmt} · {self.size}"
+
+
 def build_opts(job, settings, progress_hook, pp_hook):
     c = job.choices
     tmpl = TEMPLATES.get(settings["template"], TEMPLATES["Title"])
@@ -1109,12 +1134,6 @@ def build_opts(job, settings, progress_hook, pp_hook):
         "concurrent_fragment_downloads": 4,
         "continuedl": True,  # resume from .part files after a pause
     }
-    try:
-        kb = int(settings.get("speed_limit_kb") or 0)
-        if kb > 0:
-            opts["ratelimit"] = kb * 1024
-    except ValueError:
-        pass
     if settings.get("cookies_browser", "None") != "None":
         opts["cookiesfrombrowser"] = (settings["cookies_browser"].lower(),)
 
@@ -1663,7 +1682,7 @@ class TopBar(tk.Canvas):
     """The app's header: the logo on the left, a floating pill of pages in the middle (the open page lit in
     cyan), and the supported-sites link on the right. Everything is drawn on one canvas from cached pictures."""
 
-    ITEMS = (("download", "Download", "download"), ("queue", "Queue", "queue"), ("history", "History", "history"),
+    ITEMS = (("download", "Download", "download"), ("queue", "Queue", "queue"), ("watch", "Watching", "retry"), ("history", "History", "history"),
              ("editor", "Editor", "scissors"), ("settings", "Settings", "settings"))
 
     def __init__(self, master, app):
@@ -1815,6 +1834,7 @@ class TopBar(tk.Canvas):
 
 STATUS_STYLE = {
     "queued": ("QUEUED", INPUT, MUTED),
+    "scheduled": ("SCHEDULED", VIOLET_SOFT, VIOLET_TEXT),
     "downloading": ("DOWNLOADING", ACCENT_SOFT, ACCENT_TEXT),
     "processing": ("PROCESSING", ACCENT_SOFT, ACCENT_TEXT),
     "paused": ("PAUSED", AMBER_SOFT, AMBER),
@@ -1824,7 +1844,7 @@ STATUS_STYLE = {
 }
 
 
-class App(ctk.CTk, *_DND_BASE):
+class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
     def __init__(self):
         self.settings = {**DEFAULT_SETTINGS, **load_json(SETTINGS_FILE, {})}
         global SITE_COUNT
@@ -1872,6 +1892,9 @@ class App(ctk.CTk, *_DND_BASE):
         self.thumb_ref = None
         self.history_dirty = True
         self.current_page = "download"
+        self.throttle = extras.Throttle()
+        self.throttle.set_kb(self.settings.get("speed_limit_kb"))
+        self.watch_init()
         self._icons = {}
         try:
             self.last_clip = self.clipboard_get()
@@ -1913,6 +1936,7 @@ class App(ctk.CTk, *_DND_BASE):
         self.ed, self.ed_info, self.ed_token, self.ed_playing = None, None, 0, False
         for name, builder in (("download", self._build_download_page),
                               ("queue", self._build_queue_page),
+                              ("watch", self._build_watch_page),
                               ("history", self._build_history_page),
                               ("editor", self._build_editor_page),
                               ("settings", self._build_settings_page)):
@@ -1948,7 +1972,7 @@ class App(ctk.CTk, *_DND_BASE):
 
     def _build_next_page(self):
         """Build one page that isn't built yet, then let the window breathe before the next."""
-        for name in ("editor", "history", "settings"):
+        for name in ("editor", "watch", "history", "settings"):
             if name in self.page_builders:
                 self._ensure_page(name)
                 self.after(60, self._build_next_page)
@@ -2223,6 +2247,8 @@ class App(ctk.CTk, *_DND_BASE):
         s["max_concurrent"] = self.concurrent_var.get()
         speed = self.speed_var.get().strip()
         s["speed_limit_kb"] = speed if speed.isdigit() else "0"
+        self.throttle.set_kb(s["speed_limit_kb"])
+        self._speed_show()
         s["template"] = self.template_var.get()
         s["cookies_browser"] = self.cookies_var.get()
         s["clipboard_watch"] = self.clip_var.get()
@@ -2746,7 +2772,9 @@ class App(ctk.CTk, *_DND_BASE):
 
         self.dl_btn = GlowButton(right, self, "Download", self.add_current, "download", height=52, width=300,
                                  font_size=15, icon_size=18, margin=10)
-        self.dl_btn.grid(row=1, column=0, sticky="we", padx=8, pady=(2, 8))
+        self.dl_btn.grid(row=1, column=0, sticky="we", padx=8, pady=(2, 0))
+        self.ghost(right, "Download later…", self.schedule_current, "history", height=30, border=False).grid(
+            row=2, column=0, pady=(0, 6))
         self._show_lower(self.tips_card)
         self._update_kind()
         self.set_status("Tip: copy a YouTube link anywhere and it appears here automatically.")
@@ -3207,6 +3235,14 @@ class App(ctk.CTk, *_DND_BASE):
         }
 
     def add_current(self):
+        new = self.current_jobs()
+        if new:
+            self._enqueue(new)
+            self.trim_start.delete(0, "end")
+            self.trim_end.delete(0, "end")
+
+    def current_jobs(self):
+        """The downloads described by the Download page right now (None if something is missing)."""
         url = self.url_entry.get().strip()
         if not url:
             self.set_status("Paste a link first.", "error")
@@ -3237,18 +3273,17 @@ class App(ctk.CTk, *_DND_BASE):
                            thumb_url=self.info.get("thumbnail")))
         else:
             new.append(Job(url, url, choices, title_is_url=True))
-        self._enqueue(new)
-        self.trim_start.delete(0, "end")
-        self.trim_end.delete(0, "end")
+        return new
 
-    def _enqueue(self, jobs):
+    def _enqueue(self, jobs, show=True):
         for j in jobs:
             self.jobs.append(j)
             self._make_job_widget(j)
         self._refresh_queue_empty()
         self._update_nav_badge()
         self.show_toast(f"Added {len(jobs)} item{'s' if len(jobs) != 1 else ''} to the queue")
-        self.show_page("queue")
+        if show:
+            self.show_page("queue")
 
     @staticmethod
     def _set_icon(win, delay=0):
@@ -3408,6 +3443,11 @@ class App(ctk.CTk, *_DND_BASE):
                                      ("Clear finished", self.clear_finished, "check", TEXT2),
                                      ("Cancel all", self.cancel_all, "close", RED)):
             self.ghost(actions, text, cmd, ic, color=color, height=36).pack(side="left", padx=(8, 0))
+        tools = ctk.CTkFrame(page.winfo_children()[0], fg_color="transparent")
+        tools.grid(row=2, column=0, columnspan=2, sticky="we", pady=(10, 0))
+        self.soft(tools, "Convert files", self.open_convert, "retry", height=36).pack(side="left")
+        self.speed_menu(tools).pack(side="right")
+        ctk.CTkLabel(tools, text="Speed limit", font=self.F["small"], text_color=MUTED).pack(side="right", padx=8)
         self.queue_list = ctk.CTkScrollableFrame(page, fg_color="transparent")
         self.queue_list.grid(row=1, column=0, sticky="nsew")
         self.queue_empty = self.empty_state(self.queue_list, "queue", "Your queue is empty",
@@ -3424,7 +3464,8 @@ class App(ctk.CTk, *_DND_BASE):
             key = "active" if j.active else j.status
             counts[key] = counts.get(key, 0) + 1
         parts = [f"{counts[k]} {label}" for k, label in (("active", "downloading"), ("queued", "waiting"),
-                                                        ("paused", "paused"), ("done", "completed"),
+                                                        ("scheduled", "scheduled"), ("paused", "paused"),
+                                                        ("done", "completed"),
                                                         ("error", "failed")) if counts.get(k)]
         self.queue_stats.configure(text="   ·   ".join(parts) if parts else "Nothing in the queue yet.")
 
@@ -3481,9 +3522,9 @@ class App(ctk.CTk, *_DND_BASE):
         w["title"].configure(text=shorten(job.title, 78))
         text, bg, fg = STATUS_STYLE[job.status]
         if isinstance(job, ExportJob) and job.status == "processing":
-            text = "EXPORTING"
+            text = "CONVERTING" if isinstance(job, ConvertJob) else "EXPORTING"
         w["pill"].configure(text=text, fg_color=bg, text_color=fg)
-        if job.status in ("queued", "error", "cancelled"):
+        if job.status in ("queued", "scheduled", "error", "cancelled"):
             w["bar"].grid_remove()
         else:
             w["bar"].grid()
@@ -3508,7 +3549,12 @@ class App(ctk.CTk, *_DND_BASE):
                                    height=34, width=34, border=False, tip=text, corner_radius=17)
                 b.pack(side="left", padx=(6, 0))
 
-            if job.status in ("queued", "downloading"):
+            if job.status == "scheduled":
+                btn("Start now", lambda: self.start_now(job), "play", "soft")
+                btn("Cancel", lambda: self.cancel_job(job), "close", "danger")
+            elif job.status == "queued" and isinstance(job, ExportJob):
+                btn("Cancel", lambda: self.cancel_job(job), "close", "danger")
+            elif job.status in ("queued", "downloading"):
                 btn("Pause", lambda: self.pause_job(job), "pause")
                 btn("Cancel", lambda: self.cancel_job(job), "close", "danger")
             elif job.status == "processing":
@@ -3529,8 +3575,8 @@ class App(ctk.CTk, *_DND_BASE):
         job.dirty = False
 
     def cancel_job(self, job):
-        if job.status in ("queued", "paused"):
-            job.status, job.detail = "cancelled", ""
+        if job.status in ("queued", "paused", "scheduled"):
+            job.status, job.detail, job.start_at = "cancelled", "", None
             job.remove_partials()
         elif job.active:
             job.cancel.set()
@@ -3538,7 +3584,7 @@ class App(ctk.CTk, *_DND_BASE):
         job.dirty = True
 
     def pause_job(self, job):
-        if job.status == "queued":
+        if job.status == "queued" and not isinstance(job, ExportJob):
             job.status, job.detail = "paused", "Won't start until you resume it"
         elif job.status == "downloading":
             job.pause.set()
@@ -3593,7 +3639,10 @@ class App(ctk.CTk, *_DND_BASE):
         if isinstance(job, ExportJob):
             job.status, job.phase, job.progress, job.detail = "processing", "Exporting", 0.0, "Starting the export…"
             job.dirty = True
-            threading.Thread(target=self._run_export, args=(job,), daemon=True).start()
+            run = self._run_convert if isinstance(job, ConvertJob) else self._run_export
+            if isinstance(job, ConvertJob):
+                job.phase, job.detail = "Converting", "Starting…"
+            threading.Thread(target=run, args=(job,), daemon=True).start()
             return
         job.status, job.phase, job.detail = "downloading", "Starting", "Connecting…"
         job.dirty = True
@@ -3614,6 +3663,8 @@ class App(ctk.CTk, *_DND_BASE):
                 job.thumb_url = info["thumbnail"]
                 self._load_job_thumb(job)
             if d["status"] == "downloading":
+                self.throttle.feed((job.id, d.get("filename")), d.get("downloaded_bytes") or 0,
+                                   lambda: job.cancel.is_set() or job.pause.is_set())
                 total = d.get("total_bytes") or d.get("total_bytes_estimate")
                 done = d.get("downloaded_bytes") or 0
                 if total:
@@ -3668,7 +3719,7 @@ class App(ctk.CTk, *_DND_BASE):
 
     def _on_job_done(self, job):
         if isinstance(job, ExportJob):
-            self.ed_reserved.discard(job.out)
+            getattr(self, "ed_reserved", set()).discard(job.out)
         if job.status == "done":
             size = os.path.getsize(job.filepath) if job.filepath and os.path.exists(job.filepath) else 0
             self.history.insert(0, {"title": job.title, "url": job.url, "path": job.filepath,
@@ -3682,7 +3733,7 @@ class App(ctk.CTk, *_DND_BASE):
             self.history_dirty = True
             if self.current_page == "history":
                 self.render_history()
-            verb = "Exported" if isinstance(job, ExportJob) else "Downloaded"
+            verb = "Converted" if isinstance(job, ConvertJob) else "Exported" if isinstance(job, ExportJob) else "Downloaded"
             self.show_toast(f"{verb}  ·  {shorten(job.title, 50)}")
         elif job.status == "error":
             self.show_toast(f"Failed  ·  {shorten(job.title, 50)}")
@@ -6898,12 +6949,17 @@ class App(ctk.CTk, *_DND_BASE):
             ctk.CTkLabel(f, text="KB/s", font=self.F["small"], text_color=MUTED).pack(side="left", padx=(8, 0))
             return f
 
-        row(c, "Speed limit", "0 means unlimited. Applies to downloads started afterwards.", speed_widget)
+        row(c, "Speed limit", "Total for all downloads together. 0 means unlimited.", speed_widget)
         finish(c)
 
         c = section("Behaviour", "Small conveniences.")
         row(c, "Watch clipboard", "Fill in YouTube links you copy anywhere.", switch(self.clip_var))
         row(c, "Auto-fetch detected links", "Load the preview straight away.", switch(self.autofetch_var))
+        self.watch_hours_var = tk.StringVar(value=self.settings.get("watch_hours", "6"))
+        row(c, "Check watched lists every", "Hours between checks, while Clipcub is open.",
+            lambda m: ctk.CTkOptionMenu(m, variable=self.watch_hours_var, values=extras_ui.WATCH_HOURS, width=90,
+                                        height=34, font=self.F["body"], dropdown_font=self.F["body"],
+                                        command=self._watch_hours_picked))
         row(c, "Sound when the queue finishes", "", switch(self.sound_var))
         row(c, "Show the file when the queue finishes", "Opens Explorer on the last file.",
             switch(self.openwhendone_var))
@@ -6979,6 +7035,11 @@ class App(ctk.CTk, *_DND_BASE):
                      text_color=FAINT, font=self.F["small"]).grid(row=len(sections), column=0, sticky="w",
                                                                   padx=4, pady=(0, 12))
 
+    def _watch_hours_picked(self, value):
+        self.settings["watch_hours"] = value
+        self.save_settings()
+        self.watch_render()
+
     def _set_appearance(self, value):
         ctk.set_appearance_mode(value)
         self.save_settings()
@@ -7025,6 +7086,8 @@ class App(ctk.CTk, *_DND_BASE):
                     self._fetch_failed(ev[2])
                 elif kind == "job_done":
                     self._on_job_done(ev[1])
+                elif kind == "watch_done":
+                    self.watch_done(*ev[1:])
                 elif kind.startswith("ed_") and ev[1] == self.ed_token:
                     if kind == "ed_loaded":
                         self._ed_loaded(ev[2])
@@ -7078,6 +7141,10 @@ class App(ctk.CTk, *_DND_BASE):
             limit = int(self.concurrent_var.get() or 2)
             running = sum(j.active for j in self.jobs)
             for j in self.jobs:
+                if j.status == "scheduled" and time.time() >= j.start_at:
+                    self.start_now(j)
+            self.watch_tick()
+            for j in self.jobs:
                 if running >= limit:
                     break
                 if j.status == "queued":
@@ -7118,12 +7185,12 @@ class App(ctk.CTk, *_DND_BASE):
         if not self._ed_may_discard("quit"):
             return
         self._ensure_page("editor")  # (already built unless the app is closed straight away)
-        pending = [j for j in self.jobs if j.active or j.status in ("queued", "paused")]
+        pending = [j for j in self.jobs if j.active or j.status in ("queued", "paused", "scheduled")]
         exports = [j for j in pending if isinstance(j, ExportJob)]
         unfinished = [j for j in pending if not isinstance(j, ExportJob)]
         msg = []
         if unfinished:
-            msg.append(f"{len(unfinished)} download(s) aren't finished. They'll be paused and kept. Press Resume "
+            msg.append(f"{len(unfinished)} download(s) aren't finished (scheduled ones only start while the app is open). They'll be paused and kept. Press Resume "
                        "next time you open the app to continue where they left off.")
         if exports:
             msg.append(f"{len(exports)} export(s) aren't finished. They'll be stopped, and you can export "
@@ -7152,7 +7219,7 @@ class App(ctk.CTk, *_DND_BASE):
 
     def save_unfinished(self):
         keep = [j.to_dict() for j in self.jobs
-                if not isinstance(j, ExportJob) and (j.active or j.status in ("queued", "paused"))]
+                if not isinstance(j, ExportJob) and (j.active or j.status in ("queued", "paused", "scheduled"))]
         try:
             save_json(QUEUE_FILE, keep)
         except OSError:
@@ -7168,6 +7235,8 @@ class App(ctk.CTk, *_DND_BASE):
                 continue
             j.status, j.progress = "paused", d.get("progress", 0.0)
             j.detail = "Saved from last time. Press Resume to continue."
+            if d.get("start_at"):
+                j.schedule(d["start_at"])  # if the time has passed, it starts straight away
             restored.append(j)
         if restored:
             for j in restored:
@@ -7176,6 +7245,9 @@ class App(ctk.CTk, *_DND_BASE):
             self._refresh_queue_empty()
             self._update_nav_badge()
             self.show_toast(f"{len(restored)} unfinished download(s) restored. See Queue.", 5000)
+
+
+extras_ui.m = sys.modules[__name__]
 
 
 def main():

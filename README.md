@@ -9,6 +9,9 @@ combine and polish them in the built-in video editor. A Windows app. **Version 3
 
 ## Install
 
+**Quickest:** download [Clipcub-Setup.bat](installer/Clipcub-Setup.bat) on its own and run it. It fetches
+the app and installs it. Windows may warn about a downloaded file.
+
 You need **Windows 10 or 11** and an internet connection.
 
 1. Click **Code → Download ZIP** on this page and unzip it.
@@ -32,6 +35,9 @@ menu and **Settings → Apps**. No administrator rights are needed.
 - **Playlists and channels:** tick the videos you want
 - **Pause and resume**, even after closing the app
 - **Queue** with several downloads at once, plus a searchable **history**
+- **Download later** at a time you pick, and a **speed limit** you can change while downloading
+- **Watching:** follow a playlist or channel and new videos download by themselves; pause any time
+- **Batch convert** files on your PC to MP4, MKV, MP3, M4A or WAV, or make them smaller
 - **Extras:** subtitles, cover art, chapters, skipping sponsor segments, and trimming to a clip
 - **Batch links**, and YouTube links you copy are picked up automatically
 - **About 1,600 websites**, including Vimeo, X, Instagram, TikTok, Facebook, Reddit and SoundCloud.
