@@ -27,6 +27,13 @@ menu and **Settings → Apps**. No administrator rights are needed.
 - **Uninstall:** Settings → Apps → Installed apps → Clipcub → **Uninstall**. Your downloaded
   videos are never deleted.
 
+## Android
+
+Download [Clipcub.apk](installer/Clipcub.apk) on your phone and open it. Allow installing from that
+source when Android asks. It works on Android 10 or newer, on most recent phones.
+
+If a newer version won't install over the old one, uninstall the old one first. Your downloaded files stay.
+
 ## Browser extension
 
 1. In Clipcub, open **Settings → Browser** and turn on **Accept links from the browser extension**.
