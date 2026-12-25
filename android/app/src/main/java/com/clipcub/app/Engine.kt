@@ -82,7 +82,9 @@ object Engine {
             request.addOption("--embed-metadata")
         } else {
             val h = options.quality.removeSuffix("p").toIntOrNull()?.let { "[height<=$it]" } ?: ""
-            request.addOption("-f", "bv*$h[ext=mp4]+ba[ext=m4a]/bv*$h+ba/b$h/b")
+            request.addOption("-f", "bv*$h+ba/b$h/b")
+            // highest resolution first; H.264 and AAC only when they are just as sharp
+            request.addOption("-S", "res,fps,vcodec:h264,acodec:aac")
             request.addOption("--merge-output-format", "mp4")
             if (options.subtitles) {
                 request.addOption("--sub-langs", "en.*,-live_chat")

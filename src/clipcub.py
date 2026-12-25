@@ -1222,9 +1222,8 @@ def build_opts(job, settings, progress_hook, pp_hook):
     else:
         target = c["container"].lower()
         opts["format"] = "bv*+ba/b" if HAS_FFMPEG else "b"
-        sort = []
-        if c.get("height"):
-            sort.append(f"res:{c['height']}")
+        # resolution comes before file type, or MP4 would win over a sharper WebM
+        sort = [f"res:{c['height']}" if c.get("height") else "res", "fps"]
         if target == "mp4":
             sort.append("ext:mp4:m4a")
         elif target == "webm":

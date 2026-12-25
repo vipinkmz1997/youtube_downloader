@@ -73,7 +73,7 @@ import kotlinx.coroutines.withContext
 import java.util.Calendar
 import java.util.Date
 
-private val VIDEO = listOf("Best", "1080p", "720p", "480p")
+private val VIDEO = listOf("Best", "2160p", "1440p", "1080p", "720p", "480p")
 private val MUSIC = listOf("320 kbps", "192 kbps", "128 kbps")
 private val SPEEDS = listOf(
     "No limit" to 0L,
@@ -168,7 +168,7 @@ private fun picker(url: String?): Picker {
     var details by remember(url) { mutableStateOf<Details?>(null) }
     var message by remember(url) { mutableStateOf("") }
     var music by rememberSaveable { mutableStateOf(false) }
-    var video by rememberSaveable { mutableStateOf("1080p") }
+    var video by rememberSaveable { mutableStateOf("Best") }
     var audio by rememberSaveable { mutableStateOf("192 kbps") }
 
     LaunchedEffect(url) {
