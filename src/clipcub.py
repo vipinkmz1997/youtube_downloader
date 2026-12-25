@@ -2795,6 +2795,7 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
         self.chips.grid(row=2, column=1, sticky="nw", padx=(4, 20), pady=(12, 0))
         self.load_pl_btn = self.soft(prev, "Load the whole playlist", lambda: self.fetch(self.info_url, playlist=True),
                                      "queue", height=32)
+        self.cover_btn = self.soft(prev, "Save cover image", self.save_cover, "download", height=32)
         prev.bind("<Configure>", lambda e: [w.configure(wraplength=max(200, int(
             e.width / prev._get_widget_scaling()) - 272 - 70)) for w in (self.title_label, self.channel_label)],
             add="+")
@@ -3213,6 +3214,7 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
         self.thumb_label.configure(image=self.blank_thumb)
         self._set_chips([])
         self.load_pl_btn.grid_forget()
+        self.cover_btn.grid_forget()
         self.desc_box.configure(state="normal")
         self.desc_box.delete("1.0", "end")
         self.desc_box.insert("1.0", msg)
@@ -3272,6 +3274,7 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
                     thumbs = info["entries"][0].get("thumbnails") or []
                 thumb = thumbs[-1].get("url") if thumbs else None
             img = None
+            info["_cover"] = thumb
             if thumb:
                 try:
                     img = load_image(thumb)
@@ -3280,6 +3283,30 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
             self.events.put(("info", tok, url, info, img))
         except Exception as e:
             self.events.put(("fetch_error", tok, clean_err(e)))
+
+    def save_cover(self):
+        """The cover art on its own, as a picture file in the download folder."""
+        if not self.info or not self.info.get("_cover"):
+            return
+        url = self.info["_cover"]
+        folder = self.folder_var.get() or DEFAULT_SETTINGS["folder"]
+        title = self.info.get("title") or "cover"
+        self.set_status("Saving the cover image…", "busy")
+
+        def work():
+            try:
+                image = load_image(url)
+                os.makedirs(folder, exist_ok=True)
+                name = sanitize_filename(shorten(title, 80)) + " - cover"
+                path, n = os.path.join(folder, name + ".jpg"), 2
+                while os.path.exists(path):
+                    path, n = os.path.join(folder, f"{name} ({n}).jpg"), n + 1
+                image.save(path, "JPEG", quality=95)
+                self.events.put(("cover", f"Cover saved: {os.path.basename(path)}", "ok"))
+            except Exception as e:
+                self.events.put(("cover", "Couldn't save the cover: " + clean_err(e), "error"))
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _set_chips(self, items):
         for w in self.chips.winfo_children():
@@ -3302,6 +3329,10 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
             self.thumb_label.configure(image=self.thumb_ref)
         else:
             self.thumb_label.configure(image=self.blank_thumb)
+        if info.get("_cover"):
+            self.cover_btn.grid(row=4, column=0, sticky="w", padx=16, pady=(0, 16))
+        else:
+            self.cover_btn.grid_forget()
 
         if is_pl:
             entries = info["entries"]
@@ -7349,6 +7380,8 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
                     self.fetch_btn.configure(state="normal", text="Fetch")
                     self.set_status("Ready. Choose your options, then press Download.", "ok")
                     self._show_info(ev[2], ev[3], ev[4])
+                elif kind == "cover":
+                    self.set_status(ev[1], ev[2])
                 elif kind == "fetch_error" and ev[1] == self.fetch_token:
                     self.fetch_btn.configure(state="normal", text="Fetch")
                     self.set_status(f"Couldn't load this link: {ev[2]}", "error")
