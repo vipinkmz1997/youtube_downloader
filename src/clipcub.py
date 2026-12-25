@@ -1,5 +1,5 @@
 """
-YouTube Downloader — a modern desktop app built on yt-dlp + CustomTkinter.
+Clipcub — save videos and music from about 1,600 websites, and edit them.
 
 Features: link preview with thumbnail, real quality list with size estimates,
 playlist picker, audio extraction (MP3/M4A/OPUS/FLAC/WAV), subtitles,
@@ -10,7 +10,7 @@ parallel downloads, history, clipboard detection, batch links, themes and more.
 Only download videos you own or have permission to download.
 """
 
-__version__ = "3.0.0"
+__version__ = "4.0.0"
 
 import io
 import json
@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 import tkinter.font as tkfont
 from concurrent.futures import ThreadPoolExecutor
@@ -33,7 +34,15 @@ from tkinter import filedialog, messagebox
 PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # folder holding src/ and assets/
 ICON_FILE = os.path.join(PROJECT_DIR, "assets", "icon.ico")
 # settings, history and unfinished downloads live in the user's profile, not next to the app
-DATA_DIR = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "YT Downloader")
+_LOCAL = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+DATA_DIR = os.path.join(_LOCAL, "Clipcub")
+# The app used to be called "YT Downloader": carry its settings, history and queue over once.
+_OLD_DATA = os.path.join(_LOCAL, "YT Downloader")
+if not os.path.exists(DATA_DIR) and os.path.isdir(_OLD_DATA):
+    try:
+        os.replace(_OLD_DATA, DATA_DIR)
+    except OSError:
+        pass
 
 try:
     import customtkinter as ctk
@@ -79,6 +88,7 @@ def file_kind(path):
 SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
 HISTORY_FILE = os.path.join(DATA_DIR, "history.json")
 QUEUE_FILE = os.path.join(DATA_DIR, "unfinished.json")
+WATCH_FILE = os.path.join(DATA_DIR, "watching.json")
 
 
 def _locate_ffmpeg():
@@ -109,7 +119,11 @@ def _locate_ffmpeg():
 
 
 HAS_FFMPEG = _locate_ffmpeg()
+import bridge  # noqa: E402
 import editor_engine  # noqa: E402  (needs ffmpeg on PATH, set just above)
+import fastdl  # noqa: E402
+import extras  # noqa: E402
+import extras_ui  # noqa: E402
 
 
 def _migrate_old_data():
@@ -173,10 +187,13 @@ PROJECT_URL = "https://github.com/vipinkmz1997/youtube_downloader"
 SUPPORTED_LIST_URL = "https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md"
 
 DEFAULT_SETTINGS = {
-    "folder": os.path.join(os.path.expanduser("~"), "Downloads", "YouTube"),
+    "folder": os.path.join(os.path.expanduser("~"), "Downloads", "Clipcub"),
     "appearance": "Dark",
     "max_concurrent": "2",
     "speed_limit_kb": "0",
+    "watch_hours": "6",
+    "connections": "8",
+    "browser_link": False,
     "template": "Title",
     "cookies_browser": "None",
     "clipboard_watch": True,
@@ -326,8 +343,56 @@ def _style_widgets():
         base_draw(self, no_color_updates)
         col = FAINT if self._state == "disabled" else MUTED
         self._canvas.itemconfig("dropdown_arrow", fill=self._apply_appearance_mode(col))
+        smooth_face(self)
+
+    def smooth_face(self, hot=False):
+        """CustomTkinter builds the box from two halves that don't quite line up, with stepped corners.
+        Cover both with one smooth shape, with a quiet cyan rim under the mouse."""
+        W, H = (round(self._apply_widget_scaling(v)) for v in (self._current_width, self._current_height))
+        if W < 4 or H < 4:
+            return
+
+        def rgb(colour):
+            return tuple(v // 257 for v in self.winfo_rgb(self._apply_appearance_mode(colour)))
+
+        outer, fill = rgb(self._bg_color), rgb(self._fg_color)
+        radius = round(self._apply_widget_scaling(self._corner_radius))
+        rim = _rgb(ACCENT_LINE[_dark()]) if hot else None
+
+        def make():
+            img = Image.new("RGB", (W * 4, H * 4), outer)
+            ImageDraw.Draw(img).rounded_rectangle(
+                (0, 0, W * 4 - 1, H * 4 - 1), radius * 4, fill=fill,
+                outline=_mix(fill, rim, 0.6) if rim else None, width=5)
+            return ImageTk.PhotoImage(img.resize((W, H), Image.LANCZOS))
+
+        self._face_image = _cached(("dropdown", W, H, radius, outer, fill, rim), make)
+        self._canvas.delete("smooth_face")
+        self._canvas.create_image(0, 0, image=self._face_image, anchor="nw", tags="smooth_face")
+        if self._canvas.find_withtag("dropdown_arrow"):
+            self._canvas.tag_raise("dropdown_arrow")
 
     CTkOptionMenu._draw = option_draw
+    CTkOptionMenu._on_enter = lambda self, event=0: self._state != "disabled" and smooth_face(self, True)
+    CTkOptionMenu._on_leave = lambda self, event=0: smooth_face(self)
+
+    from customtkinter import CTkScrollbar
+    base_set, base_bar_draw = CTkScrollbar.set, CTkScrollbar._draw
+
+    def show_thumb(self):
+        """No handle when there is nothing to scroll."""
+        needed = self._start_value > 0.001 or self._end_value < 0.999
+        self._canvas.itemconfigure("scrollbar_parts", state="normal" if needed else "hidden")
+
+    def bar_set(self, start_value, end_value):
+        base_set(self, start_value, end_value)
+        show_thumb(self)
+
+    def bar_draw(self, no_color_updates=False):
+        base_bar_draw(self, no_color_updates)
+        show_thumb(self)
+
+    CTkScrollbar.set, CTkScrollbar._draw = bar_set, bar_draw
 
     def unselect(self, value):
         if value in self._buttons_dict:
@@ -676,26 +741,292 @@ def _gradient(size, tl, tr, bl, br):
     return corners.resize(size, Image.BILINEAR).convert("RGBA")
 
 
-def make_logo(px, scale=2):
-    """App logo: a white download arrow on an aurora tile, cyan light flowing into violet. px*scale pixels."""
-    S = 4 * px * scale // 2
-    grad = _gradient((S, S), (30, 198, 236), (90, 142, 248), (118, 108, 247), (166, 92, 246))
-    # a soft band of brighter light across the upper left, like the aurora itself
-    band = Image.new("L", (S // 8 + 1, S // 8 + 1), 0)
-    ImageDraw.Draw(band).ellipse((-S // 16, -S // 20, S // 11, S // 18), fill=120)
-    band = band.filter(ImageFilter.GaussianBlur(S / 64)).resize((S, S), Image.BILINEAR)
-    grad.alpha_composite(Image.merge("RGBA", (*[Image.new("L", (S, S), 255)] * 3, band)))
-    mask = Image.new("L", (S, S), 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, S - 1, S - 1), radius=S * 0.3, fill=255)
+# ----------------------------------------------------------------------- logo
+_CUB_LIGHT, _CUB_MID, _CUB_DARK = (252, 208, 146), (228, 158, 90), (190, 112, 58)
+_CUB_SNOUT, _CUB_EAR, _CUB_INK = (255, 238, 212), (232, 146, 120), (38, 22, 34)
+_CUB_TINTS = (((34, 211, 238), (99, 179, 250)), ((129, 140, 248), (167, 139, 250)), ((192, 132, 252), (240, 132, 236)))
+
+# Geometry for each detail level, in grid units (the tile is grid x grid). Small sizes sit on whole pixels.
+_CUB_LEVELS = {
+    "tiny": dict(grid=16, tile_r=4, ears=((4, 4.5), (12, 4.5)), ear_r=2.6, inner_r=1.2,
+                 head=(8, 9.5, 6.1, 5.4), eyes=((5, 8), (11, 8)), eye_r=1.05,
+                 snout=(8, 11.6, 2.9, 2.0), nose=(7, 10.2, 9, 11.8)),
+    "t20": dict(grid=20, tile_r=5, ears=((5, 5.5), (15, 5.5)), ear_r=3.2, inner_r=1.5,
+                head=(10, 11.5, 7.6, 6.7), eyes=((7, 10), (13, 10)), eye_r=1.05,
+                snout=(10, 13.9, 3.4, 2.4), nose=(9, 12.4, 11, 14.0)),
+    "small": dict(grid=24, tile_r=5.5, ears=((6, 6), (18, 6)), ear_r=3.5, inner_r=1.7,
+                  head=(12, 11, 8.5, 7.3), eyes=((8, 10), (16, 10)), eye_r=1.2,
+                  snout=(12, 13.7, 3.6, 2.5), nose=(10.9, 12.4, 13.1, 13.9),
+                  strip=(2.5, 18.5, 21.5, 22.5, 0, 2, False), paws=((7, 19, 2.1), (17, 19, 2.1))),
+    "mid": dict(grid=32, tile_r=7.2, ears=((8, 7.5), (24, 7.5)), ear_r=4.6, inner_r=2.4,
+                head=(16, 13.8, 11, 9.3), eyes=((11, 13), (21, 13)), eye_r=1.6, catch=True,
+                snout=(16, 17.6, 4.5, 3.3), nose=(14.5, 15.6, 17.5, 17.6),
+                strip=(3, 23.5, 29, 29.5, 0, 2, True), paws=((9.5, 24, 2.7), (22.5, 24, 2.7))),
+    "full": dict(grid=100, tile_r=22.5, ears=((28.5, 21.5), (71.5, 21.5)), ear_r=9.6, inner_r=5.4,
+                 head=(50, 42.5, 26.5, 23.5), eyes=((40.5, 42), (59.5, 42)), eye_r=3.2, catch=True,
+                 snout=(50, 52.6, 10.2, 7.2), nose=(46.8, 48.6, 53.2, 52.6), smile=True, blush=True,
+                 body=(50, 95, 27, 24), strip=(14, 66, 86, 86, -4, 3, True),
+                 paws=((30.5, 68.6, 6.9), (69.5, 66.2, 6.9)), shade=True, rim=True, sparkle=True),
+}
+
+
+def _cub_level(px):
+    return "full" if px >= 44 else "mid" if px >= 28 else "small" if px >= 22 else "t20" if px >= 19 else "tiny"
+
+
+def _cub_mask(S):
+    return Image.new("L", (S, S), 0)
+
+
+def _cub_paint(img, mask, src, alpha=255):
+    from PIL import ImageChops
+    if alpha != 255:
+        mask = mask.point(lambda v: v * alpha // 255)
+    if isinstance(src, tuple):
+        layer = Image.new("RGBA", img.size, src + (255,))
+        layer.putalpha(mask)
+    else:
+        layer = src.copy()
+        layer.putalpha(ImageChops.multiply(layer.getchannel("A"), mask))
+    img.alpha_composite(layer)
+
+
+def _cub_radial(S, inner, outer, cx, cy, r):
+    """inner colour at (cx, cy) easing to outer colour at radius r."""
+    g = Image.radial_gradient("L").resize((max(2, int(2 * r)),) * 2, Image.BILINEAR)
+    m = Image.new("L", (S, S), 255)
+    m.paste(g, (int(cx - r), int(cy - r)))
+    return Image.composite(Image.new("RGBA", (S, S), outer + (255,)), Image.new("RGBA", (S, S), inner + (255,)), m)
+
+
+def _cub_vgrad(S, top, bottom):
+    return Image.composite(Image.new("RGBA", (S, S), bottom + (255,)), Image.new("RGBA", (S, S), top + (255,)),
+                           Image.linear_gradient("L").resize((S, S), Image.BILINEAR))
+
+
+def _cub_hgrad(S, left, right):
+    return Image.composite(Image.new("RGBA", (S, S), right + (255,)), Image.new("RGBA", (S, S), left + (255,)),
+                           Image.linear_gradient("L").rotate(90).resize(
+                               (S, S), Image.BILINEAR))
+
+
+def draw_cub(px, level=None, ss=8):
+    """The Clipcub mascot icon at px pixels: a bear cub hugging a film strip on an aurora tile. Drawn at ss times
+    the size and scaled down; each small size has its own simpler drawing that sits on whole pixels."""
+    from PIL import ImageChops
+    L = _CUB_LEVELS[level or _cub_level(px)]
+    S = px * ss
+    u = S / L["grid"]  # one grid unit in supersampled pixels
+    full = L["grid"] == 100
+
+    def E(cx, cy, rx, ry=None):
+        ry = rx if ry is None else ry
+        return (u * (cx - rx), u * (cy - ry), u * (cx + rx), u * (cy + ry))
+
+    def ell(*a, fill=255):
+        m = _cub_mask(S)
+        ImageDraw.Draw(m).ellipse(E(*a), fill=fill)
+        return m
+
     img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    img.paste(grad, (0, 0), mask)
-    out = px * scale
-    img = img.resize((out, out), Image.LANCZOS)
-    ratio = 0.72 if out <= 24 else 0.64 if out <= 48 else 0.58  # bolder when tiny
-    arrow = _draw_icon("download", (255, 255, 255, 255), max(1, round(px * ratio * scale / 2)))
-    off = (out - arrow.width) // 2
-    img.alpha_composite(arrow, (off, off))
+    # --- the tile: deep indigo night, an aurora of cyan (top left) into violet (bottom right)
+    tmask = _cub_mask(S)
+    ImageDraw.Draw(tmask).rounded_rectangle((0, 0, S - 1, S - 1), radius=u * L["tile_r"], fill=255)
+    bg = _cub_vgrad(S, (40, 30, 98), (12, 11, 36))
+    q = max(8, S // 8)
+    glow = Image.new("RGBA", (q, q), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(glow)
+    gd.ellipse((-q * 0.4, -q * 0.45, q * 0.6, q * 0.42), fill=(34, 211, 238, 140 if full else 110))
+    gd.ellipse((q * 0.42, q * 0.48, q * 1.4, q * 1.4), fill=(139, 92, 246, 200 if full else 170))
+    glow = glow.filter(ImageFilter.GaussianBlur(q * 0.17)).resize((S, S), Image.BILINEAR)
+    bg.alpha_composite(glow)
+    _cub_paint(img, tmask, bg)
+    if L.get("sparkle"):  # two small stars in the night
+        for (sx, sy, r, a) in ((86, 13, 2.6, 230), (79, 22, 1.4, 170), (14, 58, 1.3, 120)):
+            m = _cub_mask(S)
+            ImageDraw.Draw(m).polygon([(u * sx, u * (sy - r)), (u * (sx + r * 0.28), u * (sy - r * 0.28)),
+                                       (u * (sx + r), u * sy), (u * (sx + r * 0.28), u * (sy + r * 0.28)),
+                                       (u * sx, u * (sy + r)), (u * (sx - r * 0.28), u * (sy + r * 0.28)),
+                                       (u * (sx - r), u * sy), (u * (sx - r * 0.28), u * (sy - r * 0.28))], fill=a)
+            _cub_paint(img, m, (235, 245, 255))
+    if full:  # a fine inner highlight on the tile's edge, brightest at the top
+        w = max(2, round(u * 0.7))
+        edge = _cub_mask(S)
+        ImageDraw.Draw(edge).rounded_rectangle((w / 2, w / 2, S - 1 - w / 2, S - 1 - w / 2),
+                                               radius=u * L["tile_r"] - w / 2, outline=255, width=w)
+        fade = Image.linear_gradient("L").resize((S, S), Image.BILINEAR).point(lambda v: 150 - v * 120 // 255)
+        _cub_paint(img, ImageChops.multiply(edge, fade), (255, 255, 255))
+
+    # --- silhouettes
+    head = _cub_mask(S)
+    dh = ImageDraw.Draw(head)
+    for ex, ey in L["ears"]:
+        dh.ellipse(E(ex, ey, L["ear_r"]), fill=255)
+    dh.ellipse(E(*L["head"]), fill=255)
+    body = ImageChops.multiply(ell(*L["body"]), tmask) if L.get("body") else None
+
+    # contact shadow on the tile, under the head and strip
+    if full:
+        sh = ell(L["head"][0], L["head"][1] + 7, L["head"][2] * 0.96, L["head"][3], fill=150)
+        x0, y0, x1, y1 = L["strip"][:4]
+        ImageDraw.Draw(sh).rounded_rectangle((u * (x0 + 2), u * (y0 + 5), u * (x1 - 2), u * (y1 + 5)), radius=u * 5,
+                                             fill=170)
+        sh = sh.filter(ImageFilter.GaussianBlur(u * 3.2))
+        _cub_paint(img, ImageChops.multiply(sh, tmask), (5, 3, 18))
+
+    hx, hy, hrx, hry = L["head"]
+    if full:
+        fur = _cub_radial(S, _CUB_LIGHT, _CUB_DARK, u * (hx - 12), u * (hy - 17), u * 62)
+        if body is not None:
+            _cub_paint(img, body, _cub_radial(S, (206, 140, 82), (140, 82, 48), u * 40, u * 80, u * 40))
+        _cub_paint(img, head, fur)
+        # soft sheen on the upper left of the head
+        sheen = ell(hx - 9, hy - 11, 11, 7.5, fill=120).filter(ImageFilter.GaussianBlur(u * 3.5))
+        _cub_paint(img, ImageChops.multiply(sheen, head), (255, 246, 228))
+        # shade where the head meets the strip
+        ao = ell(hx, hy + 24, 24, 9, fill=150).filter(ImageFilter.GaussianBlur(u * 4))
+        _cub_paint(img, ImageChops.multiply(ao, head), (120, 64, 40))
+    else:
+        _cub_paint(img, head, _cub_radial(S, _CUB_LIGHT, _CUB_MID, u * (hx - hrx * 0.4), u * (hy - hry * 0.6),
+                                  u * hrx * 2.2))
+    # inner ears
+    for ex, ey in L["ears"]:
+        side = -1 if ex < hx else 1
+        m = ell(ex + side * L["ear_r"] * 0.06, ey + L["ear_r"] * 0.08, L["inner_r"])
+        _cub_paint(img, m, _cub_radial(S, (244, 170, 140), (206, 116, 96), u * (ex - 1), u * (ey - 1), u * L["inner_r"] * 1.6)
+               if full else _CUB_EAR)
+    # aurora rim light: cyan catches the upper left edge, violet the lower right
+    if L.get("rim"):
+        d = round(u * 0.6)
+        fm = head if body is None else ImageChops.lighter(head, body)
+        br = ImageChops.subtract(fm, ImageChops.offset(fm, -d, -d)).filter(ImageFilter.GaussianBlur(u * 0.35))
+        tl = ImageChops.subtract(fm, ImageChops.offset(fm, d, d)).filter(ImageFilter.GaussianBlur(u * 0.35))
+        _cub_paint(img, ImageChops.multiply(br, tmask), (200, 176, 255), 130)
+        _cub_paint(img, tl, (200, 248, 255), 60)
+    # snout, nose, mouth
+    sx, sy, srx, sry = L["snout"]
+    _cub_paint(img, ell(sx, sy, srx, sry), _cub_radial(S, (255, 246, 230), (240, 214, 178), u * (sx - 2), u * (sy - 2.5),
+                                                u * srx * 1.5) if full else _CUB_SNOUT)
+    nx0, ny0, nx1, ny1 = L["nose"]
+    m = _cub_mask(S)
+    ImageDraw.Draw(m).rounded_rectangle((u * nx0, u * ny0, u * nx1, u * ny1), radius=u * (ny1 - ny0) * 0.48,
+                                        fill=255)
+    _cub_paint(img, m, _CUB_INK)
+    if full:
+        nw, nh, ncx = nx1 - nx0, ny1 - ny0, (nx0 + nx1) / 2
+        _cub_paint(img, ell(ncx - nw * 0.16, ny0 + nh * 0.3, nw * 0.17, nh * 0.15), (255, 255, 255), 190)
+        m = _cub_mask(S)
+        dm = ImageDraw.Draw(m)
+        w = max(2, round(u * 0.95))
+        dm.line([(u * ncx, u * (ny1 - 0.2)), (u * ncx, u * (ny1 + 1.6))], fill=255, width=w)
+        dm.arc((u * (ncx - 3.3), u * (ny1 - 0.4), u * ncx, u * (ny1 + 2.6)), 10, 170, fill=255, width=w)
+        dm.arc((u * ncx, u * (ny1 - 0.4), u * (ncx + 3.3), u * (ny1 + 2.6)), 10, 170, fill=255, width=w)
+        _cub_paint(img, m, _CUB_INK)
+    # eyes with catch-lights
+    r = L["eye_r"]
+    for ex, ey in L["eyes"]:
+        _cub_paint(img, ell(ex, ey, r, r * (1.1 if full else 1)), _CUB_INK)
+        if L.get("catch"):
+            _cub_paint(img, ell(ex - r * 0.3, ey - r * 0.38, r * 0.36), (255, 255, 255))
+            if full:
+                _cub_paint(img, ell(ex + r * 0.35, ey + r * 0.4, r * 0.14), (255, 255, 255), 170)
+    if L.get("blush"):
+        for s in (-1, 1):
+            m = ell(hx + s * 16.2, 49.6, 3.6, 2.2, fill=130).filter(ImageFilter.GaussianBlur(u * 0.8))
+            _cub_paint(img, m, (246, 120, 150))
+
+    # --- the film strip, held up by two paws
+    if L.get("strip"):
+        x0, y0, x1, y1, tilt, frames, holes = L["strip"]
+        h = y1 - y0
+        cx, cy = u * (x0 + x1) / 2, u * (y0 + y1) / 2
+        layer = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+        sm = _cub_mask(S)
+        ImageDraw.Draw(sm).rounded_rectangle((u * x0, u * y0, u * x1, u * y1), radius=u * h * 0.16, fill=255)
+        _cub_paint(layer, sm, _cub_vgrad(S, (52, 46, 96), (18, 16, 42)))
+        fy0, fy1 = (y0 + h * 0.24, y1 - h * 0.24) if holes else (y0 + h * 0.2, y1 - h * 0.2)
+        gap = h * (0.09 if full else 0.12)
+        fw = (x1 - x0 - gap * (frames + 1)) / frames
+        tints = _CUB_TINTS if frames == 3 else (_CUB_TINTS[0], _CUB_TINTS[2])
+        for i in range(frames):
+            fx = x0 + gap + i * (fw + gap)
+            fm = _cub_mask(S)
+            ImageDraw.Draw(fm).rounded_rectangle((u * fx, u * fy0, u * (fx + fw), u * fy1),
+                                                 radius=u * h * (0.08 if full else 0.05), fill=255)
+            _cub_paint(layer, fm, _cub_hgrad(S, *tints[i]) if full else tints[i][0] if i == 0 else tints[i][1])
+            if full:  # a glassy sheen on the top half of each frame
+                gl = _cub_mask(S)
+                ImageDraw.Draw(gl).rectangle((0, 0, S, u * (fy0 + (fy1 - fy0) * 0.42)), fill=80)
+                _cub_paint(layer, ImageChops.multiply(gl, fm), (255, 255, 255))
+        if holes:
+            n = frames * 4 + 1 if full else frames * 3 + 1
+            hw = (x1 - x0) / n * (0.46 if full else 0.5)
+            hh = h * (0.1 if full else 0.13)
+            m = _cub_mask(S)
+            dm = ImageDraw.Draw(m)
+            for row in (y0 + h * 0.12, y1 - h * 0.12):
+                for i in range(n):
+                    hcx = x0 + (x1 - x0) * (i + 0.5) / n
+                    dm.rounded_rectangle((u * (hcx - hw / 2), u * (row - hh / 2), u * (hcx + hw / 2),
+                                          u * (row + hh / 2)), radius=u * hh * 0.3, fill=255)
+            _cub_paint(layer, m, (236, 232, 255))
+        if full:  # a lit top edge
+            e = _cub_mask(S)
+            ImageDraw.Draw(e).rounded_rectangle((u * x0, u * y0, u * x1, u * y1), radius=u * h * 0.16, outline=255,
+                                                width=max(2, round(u * 0.6)))
+            top = _cub_mask(S)
+            ImageDraw.Draw(top).rectangle((0, 0, S, u * (y0 + h * 0.5)), fill=255)
+            _cub_paint(layer, ImageChops.multiply(e, top), (150, 140, 230), 200)
+        if tilt:
+            layer = layer.rotate(tilt, resample=Image.BICUBIC, center=(cx, cy))
+            sm = sm.rotate(tilt, resample=Image.BICUBIC, center=(cx, cy))
+        if full:  # the frames light up the tile a little, and the strip casts a soft shadow
+            halo = sm.filter(ImageFilter.GaussianBlur(u * 4))
+            _cub_paint(img, ImageChops.multiply(halo, tmask), (120, 110, 250), 110)
+            shd = ImageChops.offset(sm.filter(ImageFilter.GaussianBlur(u * 1.4)), 0, round(u * 1.4))
+            _cub_paint(img, shd, (6, 4, 20), 210)
+        img.alpha_composite(layer)
+        for (px_, py_, pr) in L.get("paws", ()):
+            m = ell(px_, py_, pr, pr * 0.86)
+            if full:
+                shd = ImageChops.offset(m.filter(ImageFilter.GaussianBlur(u * 0.9)), round(u * 0.3), round(u * 1.1))
+                _cub_paint(img, shd, (14, 8, 30), 160)
+                _cub_paint(img, m, _cub_radial(S, _CUB_LIGHT, _CUB_MID, u * (px_ - 2.4), u * (py_ - 3), u * pr * 2.1))
+                # two little toe creases
+                t = _cub_mask(S)
+                dt = ImageDraw.Draw(t)
+                w = max(2, round(u * 0.6))
+                for dx in (-pr * 0.3, pr * 0.3):
+                    dt.line([(u * (px_ + dx), u * (py_ + pr * 0.25)), (u * (px_ + dx), u * (py_ + pr * 0.72))],
+                            fill=255, width=w)
+                _cub_paint(img, ImageChops.multiply(t, m), _CUB_DARK, 150)
+            else:  # a touch darker than the head, with a dark seam, so paws don't melt into the chin
+                ring = ell(px_, py_ - 0.25, pr + 0.55, pr * 0.86 + 0.55)
+                _cub_paint(img, ring, (24, 16, 46), 200)
+                _cub_paint(img, m, _CUB_MID)
+    img = img.resize((px, px), Image.LANCZOS)
     return img
+
+
+LOGO_FILE = os.path.join(PROJECT_DIR, "assets", "icon.png")  # draw_cub(256), written by build_icon_file
+_LOGO_MASTER = []
+
+
+def make_logo(px, scale=2):
+    """The app logo at px*scale pixels. Big sizes come from the drawn 256 px icon (drawing the cub takes a while,
+    and the window should appear fast); small ones, and a missing or unreadable file, are drawn here."""
+    out = px * scale
+    if out >= 44 and out <= 256:
+        if not _LOGO_MASTER:
+            try:
+                im = Image.open(LOGO_FILE)
+                im.load()
+                _LOGO_MASTER.append(im.convert("RGBA") if im.size == (256, 256) else None)
+            except (OSError, ValueError):
+                _LOGO_MASTER.append(None)
+        if _LOGO_MASTER[0] is not None:
+            return _LOGO_MASTER[0].resize((out, out), Image.LANCZOS)
+    return draw_cub(out)
 
 
 def glow_logo(px, mode):
@@ -717,11 +1048,12 @@ def glow_logo(px, mode):
 
 
 def build_icon_file(path):
-    """Write a multi-size Windows .ico with each size drawn separately so small sizes stay crisp."""
+    """Write the multi-size Windows .ico (each size drawn on its own so small sizes stay crisp) and icon.png."""
     sizes = [16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 128, 256]  # exact fits for 100-200% scaling
-    imgs = [make_logo(s, scale=1) for s in sizes]
+    imgs = [draw_cub(s) for s in sizes]
     os.makedirs(os.path.dirname(path), exist_ok=True)
     imgs[-1].save(path, format="ICO", sizes=[(s, s) for s in sizes], append_images=imgs[:-1])
+    imgs[-1].save(os.path.join(os.path.dirname(path), "icon.png"))  # the in-app logo and the README use this
 
 
 # ----------------------------------------------------------------------- job
@@ -747,10 +1079,18 @@ class Job:
         self.dirty = True
         self.widgets = None
         self.rendered_status = None
+        self.start_at = None  # set for a scheduled download
+
+    def schedule(self, stamp):
+        self.start_at = stamp
+        self.status, self.phase = "scheduled", "Scheduled"
+        self.detail = f"Starts {extras_ui.when_text(stamp)}"
+        self.dirty = True
 
     def to_dict(self):
         return {"url": self.url, "title": self.title, "title_is_url": self.title_is_url,
-                "choices": self.choices, "progress": self.progress, "thumb_url": self.thumb_url}
+                "choices": self.choices, "progress": self.progress, "thumb_url": self.thumb_url,
+                "start_at": self.start_at}
 
     def remove_partials(self, thumbs_only=False):
         for p in list(self.partials):
@@ -812,6 +1152,37 @@ class ExportJob(Job):
         return " · ".join(bits)
 
 
+class ConvertJob(ExportJob):
+    """A file on this PC being turned into another format."""
+
+    def __init__(self, source, fmt, size, out):
+        Job.__init__(self, "", os.path.basename(source), {"kind": "Edit", "folder": os.path.dirname(out)})
+        self.source, self.fmt, self.size, self.out = source, fmt, size, out
+        self.detail = "Waiting to convert"
+
+    def summary(self):
+        return f"Convert · {self.fmt} · {self.size}"
+
+
+class FileJob(Job):
+    """An ordinary file (not a video page), usually handed over by the browser."""
+
+    def __init__(self, url, folder, name="", headers=None, path=None, title=None):
+        shown = title or name or url.split("?")[0].rstrip("/").rsplit("/", 1)[-1] or url
+        super().__init__(url, shown, {"kind": "File", "folder": folder})
+        self.name, self.headers, self.path = name, headers or {}, path
+
+    def to_dict(self):
+        return dict(super().to_dict(), file={"name": self.name, "headers": self.headers, "path": self.path})
+
+    def remove_partials(self, thumbs_only=False):
+        if self.path and not thumbs_only:  # after an error the pieces are kept, so Retry continues
+            fastdl.remove_partial(self.path)
+
+    def summary(self):
+        return "File"
+
+
 def build_opts(job, settings, progress_hook, pp_hook):
     c = job.choices
     tmpl = TEMPLATES.get(settings["template"], TEMPLATES["Title"])
@@ -831,15 +1202,9 @@ def build_opts(job, settings, progress_hook, pp_hook):
         "postprocessor_hooks": [pp_hook],
         "retries": 10,
         "fragment_retries": 10,
-        "concurrent_fragment_downloads": 4,
+        "concurrent_fragment_downloads": int(settings.get("connections") or 8),
         "continuedl": True,  # resume from .part files after a pause
     }
-    try:
-        kb = int(settings.get("speed_limit_kb") or 0)
-        if kb > 0:
-            opts["ratelimit"] = kb * 1024
-    except ValueError:
-        pass
     if settings.get("cookies_browser", "None") != "None":
         opts["cookiesfrombrowser"] = (settings["cookies_browser"].lower(),)
 
@@ -1322,6 +1687,110 @@ class GlowButton(tk.Canvas):
         self.create_text(round(x + isz + gap), round(cy), text=self.text, fill=ink, font=font, anchor="w")
 
 
+class Switch(tk.Canvas):
+    """An on/off switch drawn smooth: a knob sitting inside its track with an even margin, sliding when
+    flipped. (CustomTkinter's own switch has a knob as tall as the track and jagged edges.)"""
+
+    W, H, PAD, STEPS = 44, 24, 3, 8
+
+    def __init__(self, master, app, var, command=None):
+        self.app, self.var, self.command, self.state = app, var, command, "normal"
+        self.sf = ctk.ScalingTracker.get_widget_scaling(master)
+        self.bg_pair = BG
+        parent = master
+        while parent is not None:  # sit on the colour of the card behind
+            try:
+                colour = parent.cget("fg_color")
+            except (ValueError, tk.TclError):
+                colour = "transparent"
+            if colour != "transparent":
+                self.bg_pair = colour
+                break
+            parent = parent.master
+        self.size = round(self.W * self.sf), round(self.H * self.sf)
+        super().__init__(master, width=self.size[0] + 4, height=self.size[1] + 4, highlightthickness=0, bd=0,
+                         takefocus=1, cursor="hand2", bg=self._pick(self.bg_pair))
+        self.pos, self.hot, self.anim = self.STEPS if var.get() else 0, False, None
+        self.bind("<Button-1>", lambda e: self.toggle())
+        self.bind("<space>", lambda e: self.toggle())
+        self.bind("<Return>", lambda e: self.toggle())
+        for event, hot in (("<Enter>", True), ("<Leave>", False), ("<FocusIn>", True), ("<FocusOut>", False)):
+            self.bind(event, lambda e, h=hot: self._hover(h))
+        var.trace_add("write", lambda *a: self.winfo_exists() and self._slide())
+        app._themed.append(self)
+        self._draw()
+
+    def _pick(self, colour):
+        return colour[_dark()] if isinstance(colour, (tuple, list)) else colour
+
+    def get(self):
+        return int(bool(self.var.get()))
+
+    def toggle(self):
+        if self.state == "disabled":
+            return
+        self.var.set(not self.var.get())
+        if self.command:
+            self.command()
+
+    def configure(self, cnf=None, **kw):
+        if "state" in kw:
+            self.state = kw.pop("state")
+            super().configure(cursor="arrow" if self.state == "disabled" else "hand2")
+            self._draw()
+        if cnf or kw:
+            super().configure(cnf, **kw)
+
+    config = configure
+
+    def retheme(self):
+        super().configure(bg=self._pick(self.bg_pair))
+        self._draw()
+
+    def _hover(self, hot):
+        self.hot = hot
+        self._draw()
+
+    def _slide(self):
+        if self.anim is None:
+            self._step()
+
+    def _step(self):
+        goal = self.STEPS if self.var.get() else 0
+        if self.pos != goal:
+            gap = goal - self.pos
+            self.pos += max(1, abs(gap) // 2) * (1 if gap > 0 else -1)
+        self._draw()
+        self.anim = self.after(14, self._step) if self.pos != goal else None
+
+    def _draw(self):
+        (W, H), mode, pos = self.size, _dark(), self.pos / self.STEPS
+        off = self.state == "disabled"
+        bg = _rgb(self._pick(self.bg_pair))
+        hot, pad = self.hot and not off, self.PAD * self.sf
+
+        def make():
+            ss = 4  # drawn large, then shrunk, for smooth edges
+            w, h, p = W * ss, H * ss, pad * ss
+            img = Image.new("RGB", (w, h), bg)
+            d = ImageDraw.Draw(img)
+            track = _mix(_mix(bg, _rgb(BORDER_STRONG[mode]), 0.85), _rgb(ACCENT[mode]), pos)
+            if hot:
+                track = _mix(track, (255, 255, 255), 0.12 if mode else 0.06)
+            knob = _mix(_rgb(MUTED[mode]) if mode else (255, 255, 255), (255, 255, 255), pos)
+            if off:
+                track, knob = _mix(track, bg, 0.5), _mix(knob, bg, 0.5)
+            d.rounded_rectangle((0, 0, w - 1, h - 1), radius=h / 2, fill=track)
+            x, k = p + (w - h) * pos, h - 2 * p
+            d.ellipse((x, p + ss, x + k, p + k + ss), fill=_mix(track, (0, 0, 0), 0.22))  # a soft shadow
+            d.ellipse((x, p, x + k, p + k), fill=knob)
+            return ImageTk.PhotoImage(img.resize((W, H), Image.LANCZOS))
+
+        self.picture = _cached(("switch", W, H, mode, bg, self.pos, hot, off), make)
+        self.delete("all")
+        self.create_image(2, 2, image=self.picture, anchor="nw")
+
+
 class GlowBar(tk.Canvas):
     """A progress bar whose filled part glows softly in its colour. Redrawn only when the value moves."""
 
@@ -1388,7 +1857,7 @@ class TopBar(tk.Canvas):
     """The app's header: the logo on the left, a floating pill of pages in the middle (the open page lit in
     cyan), and the supported-sites link on the right. Everything is drawn on one canvas from cached pictures."""
 
-    ITEMS = (("download", "Download", "download"), ("queue", "Queue", "queue"), ("history", "History", "history"),
+    ITEMS = (("download", "Download", "download"), ("queue", "Queue", "queue"), ("watch", "Watching", "retry"), ("history", "History", "history"),
              ("editor", "Editor", "scissors"), ("settings", "Settings", "settings"))
 
     def __init__(self, master, app):
@@ -1475,7 +1944,7 @@ class TopBar(tk.Canvas):
         logo = _cached(("logo", round(30 * sf), mode), lambda: ImageTk.PhotoImage(
             glow_logo(30, mode).resize((round(63 * sf),) * 2, Image.LANCZOS)))
         self.create_image(round(26 * sf), cy, image=logo, anchor="w")
-        self.create_text(round(82 * sf), cy, text="YT Downloader", anchor="w", fill=C(TEXT),
+        self.create_text(round(82 * sf), cy, text="Clipcub", anchor="w", fill=C(TEXT),
                          font=(app.fonts["display"], -round(16 * sf)))
         # pages
         font = (app.fonts["semi"], -round(13.5 * sf))
@@ -1540,6 +2009,7 @@ class TopBar(tk.Canvas):
 
 STATUS_STYLE = {
     "queued": ("QUEUED", INPUT, MUTED),
+    "scheduled": ("SCHEDULED", VIOLET_SOFT, VIOLET_TEXT),
     "downloading": ("DOWNLOADING", ACCENT_SOFT, ACCENT_TEXT),
     "processing": ("PROCESSING", ACCENT_SOFT, ACCENT_TEXT),
     "paused": ("PAUSED", AMBER_SOFT, AMBER),
@@ -1549,7 +2019,7 @@ STATUS_STYLE = {
 }
 
 
-class App(ctk.CTk, *_DND_BASE):
+class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
     def __init__(self):
         self.settings = {**DEFAULT_SETTINGS, **load_json(SETTINGS_FILE, {})}
         global SITE_COUNT
@@ -1578,7 +2048,7 @@ class App(ctk.CTk, *_DND_BASE):
         except Exception:
             ctk.set_default_color_theme("blue")
         super().__init__()
-        self.title("YT Downloader")
+        self.title("Clipcub")
         self._set_icon(self)
         self.geometry("1280x840")
         self.minsize(1120, 740)
@@ -1597,6 +2067,10 @@ class App(ctk.CTk, *_DND_BASE):
         self.thumb_ref = None
         self.history_dirty = True
         self.current_page = "download"
+        self.throttle = extras.Throttle()
+        self.throttle.set_kb(self.settings.get("speed_limit_kb"))
+        self.watch_init()
+        self.bridge = None
         self._icons = {}
         try:
             self.last_clip = self.clipboard_get()
@@ -1638,6 +2112,7 @@ class App(ctk.CTk, *_DND_BASE):
         self.ed, self.ed_info, self.ed_token, self.ed_playing = None, None, 0, False
         for name, builder in (("download", self._build_download_page),
                               ("queue", self._build_queue_page),
+                              ("watch", self._build_watch_page),
                               ("history", self._build_history_page),
                               ("editor", self._build_editor_page),
                               ("settings", self._build_settings_page)):
@@ -1659,6 +2134,7 @@ class App(ctk.CTk, *_DND_BASE):
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self.show_page("download")
         self.restore_unfinished()
+        self.browser_link_apply()
         self.after(100, self.poll)
         self.after(250, self._build_next_page)
 
@@ -1673,7 +2149,7 @@ class App(ctk.CTk, *_DND_BASE):
 
     def _build_next_page(self):
         """Build one page that isn't built yet, then let the window breathe before the next."""
-        for name in ("editor", "history", "settings"):
+        for name in ("editor", "watch", "history", "settings"):
             if name in self.page_builders:
                 self._ensure_page(name)
                 self.after(60, self._build_next_page)
@@ -1948,6 +2424,8 @@ class App(ctk.CTk, *_DND_BASE):
         s["max_concurrent"] = self.concurrent_var.get()
         speed = self.speed_var.get().strip()
         s["speed_limit_kb"] = speed if speed.isdigit() else "0"
+        self.throttle.set_kb(s["speed_limit_kb"])
+        self._speed_show()
         s["template"] = self.template_var.get()
         s["cookies_browser"] = self.cookies_var.get()
         s["clipboard_watch"] = self.clip_var.get()
@@ -2122,24 +2600,7 @@ class App(ctk.CTk, *_DND_BASE):
                              text_color_disabled=FAINT, corner_radius=kw.pop("corner_radius", 10), **kw)
 
     def switch(self, master, var):
-        """Toggle: off is an outlined track with a grey knob, on is a lit cyan track with a dark knob,
-        so the state reads at a glance in both themes."""
-        def sync():
-            on = var.get()
-            sw.configure(border_color=ACCENT if on else BORDER_STRONG, button_color=ON_ACCENT if on else MUTED,
-                         button_hover_color=ON_ACCENT if on else TEXT2)
-
-        def toggled():
-            sync()
-            self.save_settings()
-
-        sw = ctk.CTkSwitch(master, text="", variable=var, width=46, switch_width=42, switch_height=22,
-                           border_width=2, command=toggled)
-        sw._draw_engine.preferred_drawing_method = "font_shapes"  # smooth round knob
-        sw._draw()
-        sync()
-        var.trace_add("write", lambda *a: sw.winfo_exists() and sync())
-        return sw
+        return Switch(master, self, var, command=self.save_settings)
 
     def caption(self, master, text):
         return ctk.CTkLabel(master, text=text.upper(), font=self.F["caption"], text_color=MUTED, anchor="w",
@@ -2471,7 +2932,9 @@ class App(ctk.CTk, *_DND_BASE):
 
         self.dl_btn = GlowButton(right, self, "Download", self.add_current, "download", height=52, width=300,
                                  font_size=15, icon_size=18, margin=10)
-        self.dl_btn.grid(row=1, column=0, sticky="we", padx=8, pady=(2, 8))
+        self.dl_btn.grid(row=1, column=0, sticky="we", padx=8, pady=(2, 0))
+        self.ghost(right, "Download later…", self.schedule_current, "history", height=30, border=False).grid(
+            row=2, column=0, pady=(0, 6))
         self._show_lower(self.tips_card)
         self._update_kind()
         self.set_status("Tip: copy a YouTube link anywhere and it appears here automatically.")
@@ -2932,6 +3395,14 @@ class App(ctk.CTk, *_DND_BASE):
         }
 
     def add_current(self):
+        new = self.current_jobs()
+        if new:
+            self._enqueue(new)
+            self.trim_start.delete(0, "end")
+            self.trim_end.delete(0, "end")
+
+    def current_jobs(self):
+        """The downloads described by the Download page right now (None if something is missing)."""
         url = self.url_entry.get().strip()
         if not url:
             self.set_status("Paste a link first.", "error")
@@ -2962,18 +3433,17 @@ class App(ctk.CTk, *_DND_BASE):
                            thumb_url=self.info.get("thumbnail")))
         else:
             new.append(Job(url, url, choices, title_is_url=True))
-        self._enqueue(new)
-        self.trim_start.delete(0, "end")
-        self.trim_end.delete(0, "end")
+        return new
 
-    def _enqueue(self, jobs):
+    def _enqueue(self, jobs, show=True):
         for j in jobs:
             self.jobs.append(j)
             self._make_job_widget(j)
         self._refresh_queue_empty()
         self._update_nav_badge()
         self.show_toast(f"Added {len(jobs)} item{'s' if len(jobs) != 1 else ''} to the queue")
-        self.show_page("queue")
+        if show:
+            self.show_page("queue")
 
     @staticmethod
     def _set_icon(win, delay=0):
@@ -3133,6 +3603,11 @@ class App(ctk.CTk, *_DND_BASE):
                                      ("Clear finished", self.clear_finished, "check", TEXT2),
                                      ("Cancel all", self.cancel_all, "close", RED)):
             self.ghost(actions, text, cmd, ic, color=color, height=36).pack(side="left", padx=(8, 0))
+        tools = ctk.CTkFrame(page.winfo_children()[0], fg_color="transparent")
+        tools.grid(row=2, column=0, columnspan=2, sticky="we", pady=(10, 0))
+        self.soft(tools, "Convert files", self.open_convert, "retry", height=36).pack(side="left")
+        self.speed_menu(tools).pack(side="right")
+        ctk.CTkLabel(tools, text="Speed limit", font=self.F["small"], text_color=MUTED).pack(side="right", padx=8)
         self.queue_list = ctk.CTkScrollableFrame(page, fg_color="transparent")
         self.queue_list.grid(row=1, column=0, sticky="nsew")
         self.queue_empty = self.empty_state(self.queue_list, "queue", "Your queue is empty",
@@ -3149,7 +3624,8 @@ class App(ctk.CTk, *_DND_BASE):
             key = "active" if j.active else j.status
             counts[key] = counts.get(key, 0) + 1
         parts = [f"{counts[k]} {label}" for k, label in (("active", "downloading"), ("queued", "waiting"),
-                                                        ("paused", "paused"), ("done", "completed"),
+                                                        ("scheduled", "scheduled"), ("paused", "paused"),
+                                                        ("done", "completed"),
                                                         ("error", "failed")) if counts.get(k)]
         self.queue_stats.configure(text="   ·   ".join(parts) if parts else "Nothing in the queue yet.")
 
@@ -3158,7 +3634,7 @@ class App(ctk.CTk, *_DND_BASE):
         card.pack(fill="x", pady=(0, 12), padx=(0, 10))
         card.grid_columnconfigure(1, weight=1)
         card.grid_rowconfigure(3, weight=1)
-        icon_name = {"Audio": "music", "Edit": "scissors"}.get(job.choices.get("kind"), "video")
+        icon_name = {"Audio": "music", "Edit": "scissors", "File": "download"}.get(job.choices.get("kind"), "video")
         thumb = ctk.CTkLabel(card, text="", image=self.placeholder(176, 99, icon_name, 12))
         thumb.grid(row=0, column=0, rowspan=4, padx=(16, 20), pady=16, sticky="nw")
         top = ctk.CTkFrame(card, fg_color="transparent")
@@ -3206,9 +3682,9 @@ class App(ctk.CTk, *_DND_BASE):
         w["title"].configure(text=shorten(job.title, 78))
         text, bg, fg = STATUS_STYLE[job.status]
         if isinstance(job, ExportJob) and job.status == "processing":
-            text = "EXPORTING"
+            text = "CONVERTING" if isinstance(job, ConvertJob) else "EXPORTING"
         w["pill"].configure(text=text, fg_color=bg, text_color=fg)
-        if job.status in ("queued", "error", "cancelled"):
+        if job.status in ("queued", "scheduled", "error", "cancelled"):
             w["bar"].grid_remove()
         else:
             w["bar"].grid()
@@ -3233,7 +3709,12 @@ class App(ctk.CTk, *_DND_BASE):
                                    height=34, width=34, border=False, tip=text, corner_radius=17)
                 b.pack(side="left", padx=(6, 0))
 
-            if job.status in ("queued", "downloading"):
+            if job.status == "scheduled":
+                btn("Start now", lambda: self.start_now(job), "play", "soft")
+                btn("Cancel", lambda: self.cancel_job(job), "close", "danger")
+            elif job.status == "queued" and isinstance(job, ExportJob):
+                btn("Cancel", lambda: self.cancel_job(job), "close", "danger")
+            elif job.status in ("queued", "downloading"):
                 btn("Pause", lambda: self.pause_job(job), "pause")
                 btn("Cancel", lambda: self.cancel_job(job), "close", "danger")
             elif job.status == "processing":
@@ -3242,11 +3723,15 @@ class App(ctk.CTk, *_DND_BASE):
                 btn("Resume", lambda: self.resume_job(job), "play", "soft")
                 btn("Cancel", lambda: self.cancel_job(job), "close", "danger")
             elif job.status == "done":
-                btn("Open", lambda: open_path(job.filepath) if job.filepath else None, "play", "soft")
-                if job.filepath and editor_engine.available():
+                if isinstance(job, FileJob):  # a downloaded program is never started from here
+                    btn("Show in folder", lambda: reveal(job.filepath), "folder", "soft")
+                else:
+                    btn("Open", lambda: open_path(job.filepath) if job.filepath else None, "play", "soft")
+                if not isinstance(job, FileJob) and job.filepath and editor_engine.available():
                     btn("Edit in the Editor", lambda: self.ed_load(job.filepath), "scissors")
-                btn("Show in folder", lambda: reveal(job.filepath or os.path.join(job.choices["folder"], "x")),
-                    "folder")
+                if not isinstance(job, FileJob):
+                    btn("Show in folder", lambda: reveal(job.filepath or os.path.join(job.choices["folder"], "x")),
+                        "folder")
                 btn("Remove from the list", lambda: self.remove_job(job), "close")
             else:
                 btn("Retry", lambda: self.retry_job(job), "retry", "soft")
@@ -3254,8 +3739,8 @@ class App(ctk.CTk, *_DND_BASE):
         job.dirty = False
 
     def cancel_job(self, job):
-        if job.status in ("queued", "paused"):
-            job.status, job.detail = "cancelled", ""
+        if job.status in ("queued", "paused", "scheduled"):
+            job.status, job.detail, job.start_at = "cancelled", "", None
             job.remove_partials()
         elif job.active:
             job.cancel.set()
@@ -3263,7 +3748,7 @@ class App(ctk.CTk, *_DND_BASE):
         job.dirty = True
 
     def pause_job(self, job):
-        if job.status == "queued":
+        if job.status == "queued" and not isinstance(job, ExportJob):
             job.status, job.detail = "paused", "Won't start until you resume it"
         elif job.status == "downloading":
             job.pause.set()
@@ -3318,12 +3803,16 @@ class App(ctk.CTk, *_DND_BASE):
         if isinstance(job, ExportJob):
             job.status, job.phase, job.progress, job.detail = "processing", "Exporting", 0.0, "Starting the export…"
             job.dirty = True
-            threading.Thread(target=self._run_export, args=(job,), daemon=True).start()
+            run = self._run_convert if isinstance(job, ConvertJob) else self._run_export
+            if isinstance(job, ConvertJob):
+                job.phase, job.detail = "Converting", "Starting…"
+            threading.Thread(target=run, args=(job,), daemon=True).start()
             return
         job.status, job.phase, job.detail = "downloading", "Starting", "Connecting…"
         job.dirty = True
         settings = dict(self.settings)
-        threading.Thread(target=self._run_job, args=(job, settings), daemon=True).start()
+        run = self._run_file if isinstance(job, FileJob) else self._run_job
+        threading.Thread(target=run, args=(job, settings), daemon=True).start()
 
     def _run_job(self, job, settings):
         def phook(d):
@@ -3339,6 +3828,8 @@ class App(ctk.CTk, *_DND_BASE):
                 job.thumb_url = info["thumbnail"]
                 self._load_job_thumb(job)
             if d["status"] == "downloading":
+                self.throttle.feed((job.id, d.get("filename")), d.get("downloaded_bytes") or 0,
+                                   lambda: job.cancel.is_set() or job.pause.is_set())
                 total = d.get("total_bytes") or d.get("total_bytes_estimate")
                 done = d.get("downloaded_bytes") or 0
                 if total:
@@ -3391,9 +3882,87 @@ class App(ctk.CTk, *_DND_BASE):
         job.dirty = True
         self.events.put(("job_done", job))
 
+    def _run_file(self, job, settings):
+        def stop():
+            return job.cancel.is_set() or job.pause.is_set()
+
+        try:
+            os.makedirs(job.choices["folder"], exist_ok=True)
+            size, ranged, suggested = fastdl.inspect(job.url, job.headers)
+            if not job.path:
+                name = fastdl.safe_name(job.name or suggested)
+                job.path = fastdl.unique_path(job.choices["folder"], name)
+                job.title = os.path.basename(job.path)
+            connections = int(settings.get("connections") or 8)
+            mark = [time.monotonic(), None]  # for the speed shown on the card
+
+            def progress(done):
+                self.throttle.feed((job.id, job.path), done, stop)
+                now = time.monotonic()
+                if mark[1] is None:
+                    mark[:] = now, done
+                if size:
+                    job.progress = min(done / size, 1.0)
+                bits = [f"{fmt_bytes(done)} of {fmt_bytes(size)}" if size else fmt_bytes(done)]
+                if now - mark[0] > 0.5:
+                    speed = (done - mark[1]) / (now - mark[0])
+                    bits.append(f"{fmt_bytes(speed)}/s")
+                    if size and speed > 0:
+                        bits.append(f"{fmt_duration((size - done) / speed)} left")
+                    job.detail = "   ·   ".join(bits)
+                    job.dirty = True
+
+            job.phase = "Downloading"
+            fastdl.download(job.url, job.path, size, ranged, connections, job.headers, stop, progress)
+            job.filepath = job.path
+            job.status, job.progress = "done", 1.0
+            job.detail = f"{fmt_bytes(os.path.getsize(job.path))}   ·   {os.path.basename(job.path)}"
+        except BaseException as e:  # noqa: BLE001
+            if job.cancel.is_set():
+                job.status, job.detail = "cancelled", ""
+                job.remove_partials()
+                job.path = None
+            elif job.pause.is_set():
+                job.status, job.detail = "paused", "Saved so far. Resume continues from there."
+            else:
+                job.status, job.detail = "error", clean_err(e)
+        job.dirty = True
+        self.events.put(("job_done", job))
+
+    # ---------------------------------------------------------- browser extension
+    def browser_link_apply(self):
+        """Start or stop listening for the extension, following the setting."""
+        on = self.settings.get("browser_link")
+        if on and not self.bridge:
+            def accepts(req):
+                return req["type"] != "file" or fastdl.can_fetch(req["url"], {
+                    k: v for k, v in (("Referer", req["referrer"]), ("User-Agent", req["agent"])) if v})
+
+            self.bridge = bridge.start(lambda req: self.events.put(("browser", req)), accepts=accepts)
+            if not self.bridge:
+                self.show_toast("Couldn't connect to the browser: is Clipcub already open?", 5000)
+        elif not on and self.bridge:
+            self.bridge.shutdown()
+            self.bridge.server_close()
+            self.bridge = None
+
+    def browser_add(self, req):
+        folder = self.folder_var.get().strip() or DEFAULT_SETTINGS["folder"]
+        if req["type"] == "file":
+            headers = {k: v for k, v in (("Referer", req["referrer"]), ("User-Agent", req["agent"])) if v}
+            job = FileJob(req["url"], folder, req["filename"], headers)
+        else:
+            try:
+                choices = self.gather_choices(allow_trim=False)
+            except ValueError:
+                return
+            job = Job(req["url"], req["title"] or req["url"], choices, title_is_url=True)
+        self._enqueue([job], show=False)
+        self.save_unfinished()
+
     def _on_job_done(self, job):
         if isinstance(job, ExportJob):
-            self.ed_reserved.discard(job.out)
+            getattr(self, "ed_reserved", set()).discard(job.out)
         if job.status == "done":
             size = os.path.getsize(job.filepath) if job.filepath and os.path.exists(job.filepath) else 0
             self.history.insert(0, {"title": job.title, "url": job.url, "path": job.filepath,
@@ -3407,7 +3976,7 @@ class App(ctk.CTk, *_DND_BASE):
             self.history_dirty = True
             if self.current_page == "history":
                 self.render_history()
-            verb = "Exported" if isinstance(job, ExportJob) else "Downloaded"
+            verb = "Converted" if isinstance(job, ConvertJob) else "Exported" if isinstance(job, ExportJob) else "Downloaded"
             self.show_toast(f"{verb}  ·  {shorten(job.title, 50)}")
         elif job.status == "error":
             self.show_toast(f"Failed  ·  {shorten(job.title, 50)}")
@@ -6543,7 +7112,7 @@ class App(ctk.CTk, *_DND_BASE):
         body.grid_columnconfigure(0, weight=1)
         sections = []
 
-        icons = {"Appearance": "sparkle", "Downloads": "download", "Behaviour": "settings", "Sign-in": "key",
+        icons = {"Appearance": "sparkle", "Downloads": "download", "Browser": "globe", "Behaviour": "settings", "Sign-in": "key",
                  "Download engine": "bolt", "Privacy": "shield", "About": "info"}
 
         def section(title, desc):
@@ -6623,15 +7192,38 @@ class App(ctk.CTk, *_DND_BASE):
             ctk.CTkLabel(f, text="KB/s", font=self.F["small"], text_color=MUTED).pack(side="left", padx=(8, 0))
             return f
 
-        row(c, "Speed limit", "0 means unlimited. Applies to downloads started afterwards.", speed_widget)
+        row(c, "Speed limit", "Total for all downloads together. 0 means unlimited.", speed_widget)
+        self.connections_var = tk.StringVar(value=self.settings.get("connections", "8"))
+        row(c, "Connections per download", "More can be faster for files and streamed videos. Lower it if a site "
+                                           "refuses.",
+            lambda m: ctk.CTkOptionMenu(m, variable=self.connections_var, values=["1", "4", "8", "16"], width=90,
+                                        height=34, font=self.F["body"], dropdown_font=self.F["body"],
+                                        command=self._connections_picked))
         finish(c)
 
         c = section("Behaviour", "Small conveniences.")
         row(c, "Watch clipboard", "Fill in YouTube links you copy anywhere.", switch(self.clip_var))
         row(c, "Auto-fetch detected links", "Load the preview straight away.", switch(self.autofetch_var))
+        self.watch_hours_var = tk.StringVar(value=self.settings.get("watch_hours", "6"))
+        row(c, "Look for new videos every", "Hours. For the playlists and channels on the Watching page, while Clipcub is open.",
+            lambda m: ctk.CTkOptionMenu(m, variable=self.watch_hours_var, values=extras_ui.WATCH_HOURS, width=90,
+                                        height=34, font=self.F["body"], dropdown_font=self.F["body"],
+                                        command=self._watch_hours_picked))
         row(c, "Sound when the queue finishes", "", switch(self.sound_var))
         row(c, "Show the file when the queue finishes", "Opens Explorer on the last file.",
             switch(self.openwhendone_var))
+        finish(c)
+
+        c = section("Browser", "Send videos and downloads from Chrome or Edge straight to Clipcub.")
+        self.browser_var = tk.BooleanVar(value=self.settings.get("browser_link", False))
+        row(c, "Accept links from the browser extension", "Off by default. Works only on this PC, while "
+                                                          "Clipcub is open.", switch(self.browser_var))
+        self.browser_var.trace_add("write", lambda *a: self._browser_picked())
+        row(c, "Install the extension", "In Chrome or Edge open the Extensions page, turn on Developer mode,\n"
+                                        "choose Load unpacked and pick this folder.",
+            lambda m: self.ghost(m, "Extension folder",
+                                 lambda: self._open_folder(os.path.join(PROJECT_DIR, "extension")), "folder",
+                                 height=36))
         finish(c)
 
         c = section("Sign-in", "Only needed for videos that require an account.")
@@ -6694,7 +7286,7 @@ class App(ctk.CTk, *_DND_BASE):
         finish(c)
 
         c = section("About", "Version, project page and where your data is kept.")
-        row(c, f"YT Downloader {__version__}", "github.com/vipinkmz1997/youtube_downloader",
+        row(c, f"Clipcub {__version__}", "github.com/vipinkmz1997/youtube_downloader",
             lambda m: self.ghost(m, "Project page", lambda: webbrowser.open(PROJECT_URL), "link", height=36))
         row(c, "App data", "Settings, history and unfinished downloads.",
             lambda m: self.ghost(m, "Open folder", lambda: self._open_folder(DATA_DIR), "folder", height=36))
@@ -6703,6 +7295,20 @@ class App(ctk.CTk, *_DND_BASE):
         ctk.CTkLabel(body, text="Please only download videos you own or have permission to download.",
                      text_color=FAINT, font=self.F["small"]).grid(row=len(sections), column=0, sticky="w",
                                                                   padx=4, pady=(0, 12))
+
+    def _connections_picked(self, value):
+        self.settings["connections"] = value
+        self.save_settings()
+
+    def _browser_picked(self):
+        self.settings["browser_link"] = self.browser_var.get()
+        self.save_settings()
+        self.browser_link_apply()
+
+    def _watch_hours_picked(self, value):
+        self.settings["watch_hours"] = value
+        self.save_settings()
+        self.watch_render()
 
     def _set_appearance(self, value):
         ctk.set_appearance_mode(value)
@@ -6750,6 +7356,10 @@ class App(ctk.CTk, *_DND_BASE):
                     self._fetch_failed(ev[2])
                 elif kind == "job_done":
                     self._on_job_done(ev[1])
+                elif kind == "browser":
+                    self.browser_add(ev[1])
+                elif kind == "watch_done":
+                    self.watch_done(*ev[1:])
                 elif kind.startswith("ed_") and ev[1] == self.ed_token:
                     if kind == "ed_loaded":
                         self._ed_loaded(ev[2])
@@ -6803,6 +7413,10 @@ class App(ctk.CTk, *_DND_BASE):
             limit = int(self.concurrent_var.get() or 2)
             running = sum(j.active for j in self.jobs)
             for j in self.jobs:
+                if j.status == "scheduled" and time.time() >= j.start_at:
+                    self.start_now(j)
+            self.watch_tick()
+            for j in self.jobs:
                 if running >= limit:
                     break
                 if j.status == "queued":
@@ -6843,18 +7457,21 @@ class App(ctk.CTk, *_DND_BASE):
         if not self._ed_may_discard("quit"):
             return
         self._ensure_page("editor")  # (already built unless the app is closed straight away)
-        pending = [j for j in self.jobs if j.active or j.status in ("queued", "paused")]
+        pending = [j for j in self.jobs if j.active or j.status in ("queued", "paused", "scheduled")]
         exports = [j for j in pending if isinstance(j, ExportJob)]
         unfinished = [j for j in pending if not isinstance(j, ExportJob)]
         msg = []
         if unfinished:
-            msg.append(f"{len(unfinished)} download(s) aren't finished. They'll be paused and kept. Press Resume "
+            msg.append(f"{len(unfinished)} download(s) aren't finished (scheduled ones only start while the app is open). They'll be paused and kept. Press Resume "
                        "next time you open the app to continue where they left off.")
         if exports:
             msg.append(f"{len(exports)} export(s) aren't finished. They'll be stopped, and you can export "
                        "again later.")
         if msg and not messagebox.askyesno("Unfinished work", "\n\n".join(msg) + "\n\nQuit now?"):
             return
+        if self.bridge:
+            self.bridge.shutdown()
+            self.bridge.server_close()
         self._ed_stop_player()
         for j in self.jobs:
             if isinstance(j, ExportJob):
@@ -6877,7 +7494,7 @@ class App(ctk.CTk, *_DND_BASE):
 
     def save_unfinished(self):
         keep = [j.to_dict() for j in self.jobs
-                if not isinstance(j, ExportJob) and (j.active or j.status in ("queued", "paused"))]
+                if not isinstance(j, ExportJob) and (j.active or j.status in ("queued", "paused", "scheduled"))]
         try:
             save_json(QUEUE_FILE, keep)
         except OSError:
@@ -6888,11 +7505,17 @@ class App(ctk.CTk, *_DND_BASE):
         restored = []
         for d in saved:
             try:
-                j = Job(d["url"], d["title"], d["choices"], d.get("title_is_url", False), d.get("thumb_url"))
+                if d.get("file"):
+                    f = d["file"]
+                    j = FileJob(d["url"], d["choices"]["folder"], f["name"], f["headers"], f["path"], d["title"])
+                else:
+                    j = Job(d["url"], d["title"], d["choices"], d.get("title_is_url", False), d.get("thumb_url"))
             except (KeyError, TypeError):
                 continue
             j.status, j.progress = "paused", d.get("progress", 0.0)
             j.detail = "Saved from last time. Press Resume to continue."
+            if d.get("start_at"):
+                j.schedule(d["start_at"])  # if the time has passed, it starts straight away
             restored.append(j)
         if restored:
             for j in restored:
@@ -6903,11 +7526,14 @@ class App(ctk.CTk, *_DND_BASE):
             self.show_toast(f"{len(restored)} unfinished download(s) restored. See Queue.", 5000)
 
 
+extras_ui.m = sys.modules[__name__]
+
+
 def main():
     if sys.platform == "win32":
         try:  # own taskbar button and icon instead of Python's
             import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("YTDownloader.App")
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Clipcub.App")
         except Exception:
             pass
     _migrate_old_data()

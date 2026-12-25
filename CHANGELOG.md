@@ -1,5 +1,23 @@
 # Changelog
 
+## 4.0.0 (2026-12-25)
+
+- **Smoother controls:** new switches and dropdowns, and no scrollbar when there's nothing to scroll.
+- **Browser extension (Chrome, Edge):** a button on videos, a right-click menu, and browser downloads handed to Clipcub.
+- **Faster downloads:** files and streamed videos use several connections (8 by default, up to 16).
+- **Download later:** pick a time and the download starts then (while Clipcub is open).
+- **Watching:** follow a playlist or channel; new videos download by themselves. Pause one or all.
+- **Batch convert:** turn files on your PC into MP4, MKV, MP3, M4A or WAV, or make them smaller.
+- **Speed limit:** now one total for all downloads, changeable from the Queue while they run.
+- **One-file setup:** `installer/Clipcub-Setup.bat` downloads and installs Clipcub.
+
+- **New name: Clipcub.** The app does far more than YouTube downloads, so it has a name of its own.
+  Installing it replaces YT Downloader and moves your settings, history and unfinished downloads across
+- **New icon:** a bear cub hugging a glowing film strip, drawn separately for every size so it stays crisp
+  on the taskbar and Desktop
+- On a new install, downloads go to *Downloads\Clipcub*. If you already use the app, your download folder
+  stays as it is
+
 ## 3.0.0 (2026-12-24)
 
 **New look: Aurora**

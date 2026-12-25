@@ -11,36 +11,42 @@ $ErrorActionPreference = 'Stop'
 
 $pythonw = Join-Path (Split-Path (& $Python -c "import sys; print(sys.executable)").Trim()) 'pythonw.exe'
 if (-not (Test-Path $pythonw)) { throw "pythonw.exe not found next to python.exe" }
-$script = Join-Path $InstallDir 'src\yt_downloader.py'
+$script = Join-Path $InstallDir 'src\clipcub.py'
 $icon = Join-Path $InstallDir 'assets\icon.ico'
 
 $shell = New-Object -ComObject WScript.Shell
 $folders = @($InstallDir, [Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))
 foreach ($folder in $folders) {
-    $link = $shell.CreateShortcut((Join-Path $folder 'YT Downloader.lnk'))
+    $link = $shell.CreateShortcut((Join-Path $folder 'Clipcub.lnk'))
     $link.TargetPath = $pythonw
     $link.Arguments = "`"$script`""
     $link.WorkingDirectory = $InstallDir
     $link.IconLocation = "$icon,0"
-    $link.Description = 'Download videos and audio'
+    $link.Description = 'Save and edit videos and music'
     $link.Save()
 }
 
+# The app used to be called "YT Downloader": remove its shortcuts and Settings > Apps entry.
+foreach ($folder in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {
+    Remove-Item -LiteralPath (Join-Path $folder 'YT Downloader.lnk') -ErrorAction SilentlyContinue
+}
+Remove-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\YTDownloader' -Recurse -ErrorAction SilentlyContinue
+
 # Give the shortcuts the app's ID so the taskbar uses the sharp .ico and pinning works.
-$links = $folders | ForEach-Object { Join-Path $_ 'YT Downloader.lnk' }
+$links = $folders | ForEach-Object { Join-Path $_ 'Clipcub.lnk' }
 & $Python (Join-Path $PSScriptRoot 'set_app_id.py') @links
 if ($LASTEXITCODE -ne 0) { throw 'Could not set the app ID on the shortcuts' }
 
 # Version shown in Settings > Apps, read from the app's  __version__ = "x.y.z"  line
 $version = (Select-String -Path $script -Pattern '^__version__ = "(.+)"').Matches[0].Groups[1].Value
 
-$key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\YTDownloader'
+$key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Clipcub'
 New-Item -Path $key -Force | Out-Null
 $values = @{
-    DisplayName     = 'YT Downloader'
+    DisplayName     = 'Clipcub'
     DisplayIcon     = $icon
     DisplayVersion  = $version
-    Publisher       = 'YT Downloader'
+    Publisher       = 'Clipcub'
     InstallLocation = $InstallDir
     UninstallString = "`"$(Join-Path $InstallDir 'Uninstall.bat')`""
 }

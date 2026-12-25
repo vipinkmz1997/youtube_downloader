@@ -1,13 +1,16 @@
 <p align="center"><img src="assets/icon.png" width="96" alt=""></p>
 
-# YT Downloader
+# Clipcub
 
-A Windows app for downloading YouTube videos, Shorts, music and playlists, plus videos from about
-1,600 other websites, with a built-in video editor. **Version 3.0.0** ([changelog](CHANGELOG.md)).
+Save videos, Shorts, music and playlists from YouTube and about 1,600 other websites, then trim,
+combine and polish them in the built-in video editor. A Windows app. **Version 4.0.0** ([changelog](CHANGELOG.md)).
 
 > Please only download videos you own or have permission to download.
 
 ## Install
+
+**Quickest:** download [Clipcub-Setup.bat](installer/Clipcub-Setup.bat) on its own and run it. It fetches
+the app and installs it. Windows may warn about a downloaded file.
 
 You need **Windows 10 or 11** and an internet connection.
 
@@ -16,12 +19,22 @@ You need **Windows 10 or 11** and an internet connection.
    - If Windows shows **"Windows protected your PC"**, click **More info → Run anyway**.
    - If setup asks to install a missing component, answer **Y**.
 
-Setup installs everything the app needs and adds **YT Downloader** to your Desktop, the Start
+Setup installs everything the app needs and adds **Clipcub** to your Desktop, the Start
 menu and **Settings → Apps**. No administrator rights are needed.
 
 - **Update:** download the new version and run `Install.bat` again. Your settings and history are kept.
-- **Uninstall:** Settings → Apps → Installed apps → YT Downloader → **Uninstall**. Your downloaded
+  (Clipcub used to be called YT Downloader; installing it replaces the old app and keeps your data.)
+- **Uninstall:** Settings → Apps → Installed apps → Clipcub → **Uninstall**. Your downloaded
   videos are never deleted.
+
+## Browser extension
+
+1. In Clipcub, open **Settings → Browser** and turn on **Accept links from the browser extension**.
+2. In Chrome or Edge, open the Extensions page and turn on **Developer mode**.
+3. Choose **Load unpacked** and pick the folder that **Extension folder** (in Clipcub's Settings) opens.
+
+Keep Clipcub open while you use it. If it's closed, your browser downloads as usual. Protected streaming
+services can't be downloaded.
 
 ## Features
 
@@ -31,6 +44,11 @@ menu and **Settings → Apps**. No administrator rights are needed.
 - **Playlists and channels:** tick the videos you want
 - **Pause and resume**, even after closing the app
 - **Queue** with several downloads at once, plus a searchable **history**
+- **Download later** at a time you pick, and a **speed limit** you can change while downloading
+- **Watching:** follow a playlist or channel and new videos download by themselves; pause any time
+- **Browser extension** for Chrome and Edge: a button on videos, and browser downloads sent to Clipcub
+- **Several connections per download** for files and streamed videos
+- **Batch convert** files on your PC to MP4, MKV, MP3, M4A or WAV, or make them smaller
 - **Extras:** subtitles, cover art, chapters, skipping sponsor segments, and trimming to a clip
 - **Batch links**, and YouTube links you copy are picked up automatically
 - **About 1,600 websites**, including Vimeo, X, Instagram, TikTok, Facebook, Reddit and SoundCloud.
@@ -48,6 +66,7 @@ menu and **Settings → Apps**. No administrator rights are needed.
 - **No account, ads, analytics or tracking.** Nothing about you is sent to the developer or anyone else.
 - The app only connects to the website you download from, as your browser would. It also connects to
   its update server when you click **Update**, and when you run setup.
+- The **browser extension** talks only to Clipcub on your own PC. It doesn't send your cookies or history.
 - The editor works entirely on your PC. Nothing you edit is uploaded.
 - Your history, settings and downloads stay on your PC. You can clear the history any time.
 - **Clipboard pickup** checks copied text on your PC for YouTube links. Nothing is saved or sent.

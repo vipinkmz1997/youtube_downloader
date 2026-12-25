@@ -1,6 +1,6 @@
 """Stamp shortcuts with the app's ID (System.AppUserModel.ID), used by register.ps1.
 
-The running app tells Windows it is "YTDownloader.App". When the Start menu shortcut carries the
+The running app tells Windows it is "Clipcub.App". When the Start menu shortcut carries the
 same ID, the taskbar takes its icon from the shortcut's .ico at exactly the size it needs (sharp at
 any display scaling) instead of shrinking the window's icon, and pinning to the taskbar works.
 
@@ -12,7 +12,7 @@ import sys
 import uuid
 from ctypes import wintypes
 
-APP_ID = "YTDownloader.App"  # must match SetCurrentProcessExplicitAppUserModelID in the app
+APP_ID = "Clipcub.App"  # must match SetCurrentProcessExplicitAppUserModelID in the app
 
 
 class GUID(ctypes.Structure):
