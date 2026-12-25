@@ -3888,8 +3888,18 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
         try:
             os.makedirs(job.choices["folder"], exist_ok=True)
             opts = build_opts(job, settings, phook, pphook)
-            with _ytdlp().YoutubeDL(opts) as ydl:
-                info = ydl.extract_info(job.url, download=True)
+            for attempt in range(1, 4):
+                try:
+                    with _ytdlp().YoutubeDL(opts) as ydl:
+                        info = ydl.extract_info(job.url, download=True)
+                    break
+                except Exception as e:
+                    # a site can refuse an address it has just given out; asking again gets a fresh one
+                    if attempt == 3 or "HTTP Error 403" not in str(e) or job.cancel.is_set() or job.pause.is_set():
+                        raise
+                    job.detail = "The site refused the download. Trying again…"
+                    job.dirty = True
+                    job.cancel.wait(2 * attempt)
             if not info:
                 raise RuntimeError("Nothing was downloaded.")
             if info.get("title"):
