@@ -1,7 +1,8 @@
 # Changelog
 
-## Next (in progress)
+## 4.0.0 (2026-12-25)
 
+- **Smoother controls:** new switches and dropdowns, and no scrollbar when there's nothing to scroll.
 - **Browser extension (Chrome, Edge):** a button on videos, a right-click menu, and browser downloads handed to Clipcub.
 - **Faster downloads:** files and streamed videos use several connections (8 by default, up to 16).
 - **Download later:** pick a time and the download starts then (while Clipcub is open).

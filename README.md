@@ -3,7 +3,7 @@
 # Clipcub
 
 Save videos, Shorts, music and playlists from YouTube and about 1,600 other websites, then trim,
-combine and polish them in the built-in video editor. A Windows app. **Version 3.0.0** ([changelog](CHANGELOG.md)).
+combine and polish them in the built-in video editor. A Windows app. **Version 4.0.0** ([changelog](CHANGELOG.md)).
 
 > Please only download videos you own or have permission to download.
 
