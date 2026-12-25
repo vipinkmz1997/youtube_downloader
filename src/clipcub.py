@@ -343,8 +343,56 @@ def _style_widgets():
         base_draw(self, no_color_updates)
         col = FAINT if self._state == "disabled" else MUTED
         self._canvas.itemconfig("dropdown_arrow", fill=self._apply_appearance_mode(col))
+        smooth_face(self)
+
+    def smooth_face(self, hot=False):
+        """CustomTkinter builds the box from two halves that don't quite line up, with stepped corners.
+        Cover both with one smooth shape, with a quiet cyan rim under the mouse."""
+        W, H = (round(self._apply_widget_scaling(v)) for v in (self._current_width, self._current_height))
+        if W < 4 or H < 4:
+            return
+
+        def rgb(colour):
+            return tuple(v // 257 for v in self.winfo_rgb(self._apply_appearance_mode(colour)))
+
+        outer, fill = rgb(self._bg_color), rgb(self._fg_color)
+        radius = round(self._apply_widget_scaling(self._corner_radius))
+        rim = _rgb(ACCENT_LINE[_dark()]) if hot else None
+
+        def make():
+            img = Image.new("RGB", (W * 4, H * 4), outer)
+            ImageDraw.Draw(img).rounded_rectangle(
+                (0, 0, W * 4 - 1, H * 4 - 1), radius * 4, fill=fill,
+                outline=_mix(fill, rim, 0.6) if rim else None, width=5)
+            return ImageTk.PhotoImage(img.resize((W, H), Image.LANCZOS))
+
+        self._face_image = _cached(("dropdown", W, H, radius, outer, fill, rim), make)
+        self._canvas.delete("smooth_face")
+        self._canvas.create_image(0, 0, image=self._face_image, anchor="nw", tags="smooth_face")
+        if self._canvas.find_withtag("dropdown_arrow"):
+            self._canvas.tag_raise("dropdown_arrow")
 
     CTkOptionMenu._draw = option_draw
+    CTkOptionMenu._on_enter = lambda self, event=0: self._state != "disabled" and smooth_face(self, True)
+    CTkOptionMenu._on_leave = lambda self, event=0: smooth_face(self)
+
+    from customtkinter import CTkScrollbar
+    base_set, base_bar_draw = CTkScrollbar.set, CTkScrollbar._draw
+
+    def show_thumb(self):
+        """No handle when there is nothing to scroll."""
+        needed = self._start_value > 0.001 or self._end_value < 0.999
+        self._canvas.itemconfigure("scrollbar_parts", state="normal" if needed else "hidden")
+
+    def bar_set(self, start_value, end_value):
+        base_set(self, start_value, end_value)
+        show_thumb(self)
+
+    def bar_draw(self, no_color_updates=False):
+        base_bar_draw(self, no_color_updates)
+        show_thumb(self)
+
+    CTkScrollbar.set, CTkScrollbar._draw = bar_set, bar_draw
 
     def unselect(self, value):
         if value in self._buttons_dict:
@@ -1639,6 +1687,110 @@ class GlowButton(tk.Canvas):
         self.create_text(round(x + isz + gap), round(cy), text=self.text, fill=ink, font=font, anchor="w")
 
 
+class Switch(tk.Canvas):
+    """An on/off switch drawn smooth: a knob sitting inside its track with an even margin, sliding when
+    flipped. (CustomTkinter's own switch has a knob as tall as the track and jagged edges.)"""
+
+    W, H, PAD, STEPS = 44, 24, 3, 8
+
+    def __init__(self, master, app, var, command=None):
+        self.app, self.var, self.command, self.state = app, var, command, "normal"
+        self.sf = ctk.ScalingTracker.get_widget_scaling(master)
+        self.bg_pair = BG
+        parent = master
+        while parent is not None:  # sit on the colour of the card behind
+            try:
+                colour = parent.cget("fg_color")
+            except (ValueError, tk.TclError):
+                colour = "transparent"
+            if colour != "transparent":
+                self.bg_pair = colour
+                break
+            parent = parent.master
+        self.size = round(self.W * self.sf), round(self.H * self.sf)
+        super().__init__(master, width=self.size[0] + 4, height=self.size[1] + 4, highlightthickness=0, bd=0,
+                         takefocus=1, cursor="hand2", bg=self._pick(self.bg_pair))
+        self.pos, self.hot, self.anim = self.STEPS if var.get() else 0, False, None
+        self.bind("<Button-1>", lambda e: self.toggle())
+        self.bind("<space>", lambda e: self.toggle())
+        self.bind("<Return>", lambda e: self.toggle())
+        for event, hot in (("<Enter>", True), ("<Leave>", False), ("<FocusIn>", True), ("<FocusOut>", False)):
+            self.bind(event, lambda e, h=hot: self._hover(h))
+        var.trace_add("write", lambda *a: self.winfo_exists() and self._slide())
+        app._themed.append(self)
+        self._draw()
+
+    def _pick(self, colour):
+        return colour[_dark()] if isinstance(colour, (tuple, list)) else colour
+
+    def get(self):
+        return int(bool(self.var.get()))
+
+    def toggle(self):
+        if self.state == "disabled":
+            return
+        self.var.set(not self.var.get())
+        if self.command:
+            self.command()
+
+    def configure(self, cnf=None, **kw):
+        if "state" in kw:
+            self.state = kw.pop("state")
+            super().configure(cursor="arrow" if self.state == "disabled" else "hand2")
+            self._draw()
+        if cnf or kw:
+            super().configure(cnf, **kw)
+
+    config = configure
+
+    def retheme(self):
+        super().configure(bg=self._pick(self.bg_pair))
+        self._draw()
+
+    def _hover(self, hot):
+        self.hot = hot
+        self._draw()
+
+    def _slide(self):
+        if self.anim is None:
+            self._step()
+
+    def _step(self):
+        goal = self.STEPS if self.var.get() else 0
+        if self.pos != goal:
+            gap = goal - self.pos
+            self.pos += max(1, abs(gap) // 2) * (1 if gap > 0 else -1)
+        self._draw()
+        self.anim = self.after(14, self._step) if self.pos != goal else None
+
+    def _draw(self):
+        (W, H), mode, pos = self.size, _dark(), self.pos / self.STEPS
+        off = self.state == "disabled"
+        bg = _rgb(self._pick(self.bg_pair))
+        hot, pad = self.hot and not off, self.PAD * self.sf
+
+        def make():
+            ss = 4  # drawn large, then shrunk, for smooth edges
+            w, h, p = W * ss, H * ss, pad * ss
+            img = Image.new("RGB", (w, h), bg)
+            d = ImageDraw.Draw(img)
+            track = _mix(_mix(bg, _rgb(BORDER_STRONG[mode]), 0.85), _rgb(ACCENT[mode]), pos)
+            if hot:
+                track = _mix(track, (255, 255, 255), 0.12 if mode else 0.06)
+            knob = _mix(_rgb(MUTED[mode]) if mode else (255, 255, 255), (255, 255, 255), pos)
+            if off:
+                track, knob = _mix(track, bg, 0.5), _mix(knob, bg, 0.5)
+            d.rounded_rectangle((0, 0, w - 1, h - 1), radius=h / 2, fill=track)
+            x, k = p + (w - h) * pos, h - 2 * p
+            d.ellipse((x, p + ss, x + k, p + k + ss), fill=_mix(track, (0, 0, 0), 0.22))  # a soft shadow
+            d.ellipse((x, p, x + k, p + k), fill=knob)
+            return ImageTk.PhotoImage(img.resize((W, H), Image.LANCZOS))
+
+        self.picture = _cached(("switch", W, H, mode, bg, self.pos, hot, off), make)
+        self.delete("all")
+        self.create_image(2, 2, image=self.picture, anchor="nw")
+
+
 class GlowBar(tk.Canvas):
     """A progress bar whose filled part glows softly in its colour. Redrawn only when the value moves."""
 
@@ -2448,28 +2600,7 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
                              text_color_disabled=FAINT, corner_radius=kw.pop("corner_radius", 10), **kw)
 
     def switch(self, master, var):
-        """Toggle: off is an outlined track with a grey knob, on is a lit cyan track with a dark knob,
-        so the state reads at a glance in both themes."""
-        def sync():
-            on = var.get()
-            sw.configure(border_color=ACCENT if on else BORDER_STRONG, button_color=ON_ACCENT if on else MUTED,
-                         button_hover_color=ON_ACCENT if on else TEXT2)
-
-        def toggled():
-            sync()
-            self.save_settings()
-
-        sw = ctk.CTkSwitch(master, text="", variable=var, width=46, switch_width=42, switch_height=22,
-                           border_width=2, command=toggled)
-        sw._draw_engine.preferred_drawing_method = "font_shapes"  # smooth round knob
-        sw._draw()
-        # CustomTkinter also draws thick lines under the knob and the track and doesn't move them all, which
-        # shows as a second knob and a dark sliver once a switch is turned on. The shapes are complete without.
-        for part in ("slider_line_1", "progress_line_1", "inner_line_1"):
-            sw._canvas.itemconfigure(part, state="hidden")
-        sync()
-        var.trace_add("write", lambda *a: sw.winfo_exists() and sync())
-        return sw
+        return Switch(master, self, var, command=self.save_settings)
 
     def caption(self, master, text):
         return ctk.CTkLabel(master, text=text.upper(), font=self.F["caption"], text_color=MUTED, anchor="w",
