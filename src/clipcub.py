@@ -482,8 +482,14 @@ def shorten(text, n):
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
+SIGN_IN_NEEDED = ("YouTube wants you to sign in. Under Settings → Sign-in, choose the browser you use "
+                  "for YouTube, then try again.")
+
+
 def clean_err(e):
     msg = ANSI_RE.sub("", str(e)).strip()
+    if "not a bot" in msg:
+        return SIGN_IN_NEEDED
     msg = re.sub(r"^ERROR:\s*", "", msg)
     msg = re.sub(r"^\[[^\]]+\]\s*[\w-]+:\s*", "", msg)
     return shorten(msg, 300) or e.__class__.__name__
@@ -2823,6 +2829,8 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
         self.cover_btn = self.soft(prev, "Save cover image", self.save_cover, "download", height=32)
         self.back_btn = self.ghost(prev, "Back to results", lambda: self._show_lower(self.search_view),
                                    height=30, border=False)
+        self.signin_btn = self.soft(prev, "Open sign-in settings", self.show_sign_in,
+                                    "settings", height=32)
         prev.bind("<Configure>", lambda e: [w.configure(wraplength=max(200, int(
             e.width / prev._get_widget_scaling()) - 272 - 70)) for w in (self.title_label, self.channel_label)],
             add="+")
@@ -3249,6 +3257,10 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
         self._set_chips([])
         self.load_pl_btn.grid_forget()
         self.cover_btn.grid_forget()
+        if msg == SIGN_IN_NEEDED:
+            self.signin_btn.grid(row=4, column=0, sticky="w", padx=16, pady=(0, 16))
+        else:
+            self.signin_btn.grid_forget()
         if any(e["url"] == self.url_entry.get().strip() for e in self.search_results):
             self.back_btn.grid(row=4, column=1, sticky="e", padx=(4, 20), pady=(0, 16))
         else:
@@ -3432,6 +3444,7 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
 
     def _show_info(self, url, info, img):
         self.info, self.info_url = info, url
+        self.signin_btn.grid_forget()
         is_pl = info.get("_type") == "playlist"
         self.title_label.configure(text=shorten(info.get("title") or "Untitled", 120))
         channel = info.get("channel") or info.get("uploader") or ""
@@ -7268,6 +7281,17 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
             self.render_history()
 
     # --------------------------------------------------------- settings page
+    def show_sign_in(self):
+        """Settings, scrolled to the Sign-in card."""
+        self.show_page("settings")
+
+        def scroll():
+            self.update_idletasks()
+            height = max(1, self.settings_body.winfo_height())  # everything the list scrolls through
+            self.settings_body._parent_canvas.yview_moveto(max(0, self.signin_card.winfo_y() - 8) / height)
+
+        self.after(60, scroll)
+
     def _build_settings_page(self, page):
         page.grid_columnconfigure(0, weight=1)
         page.grid_rowconfigure(1, weight=1)
@@ -7392,6 +7416,7 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
         finish(c)
 
         c = section("Sign-in", "Only needed for videos that require an account.")
+        self.settings_body, self.signin_card = body, c
         row(c, "Use cookies from", "Off when set to None. Borrows your browser's sign-in for age-restricted\n"
                                    "or members-only videos. Sign in on that site in the browser first, then\n"
                                    "close the browser before downloading. See Privacy below.",
