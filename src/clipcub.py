@@ -119,7 +119,9 @@ def _locate_ffmpeg():
 
 
 HAS_FFMPEG = _locate_ffmpeg()
+import bridge  # noqa: E402
 import editor_engine  # noqa: E402  (needs ffmpeg on PATH, set just above)
+import fastdl  # noqa: E402
 import extras  # noqa: E402
 import extras_ui  # noqa: E402
 
@@ -190,6 +192,8 @@ DEFAULT_SETTINGS = {
     "max_concurrent": "2",
     "speed_limit_kb": "0",
     "watch_hours": "6",
+    "connections": "8",
+    "browser_link": False,
     "template": "Title",
     "cookies_browser": "None",
     "clipboard_watch": True,
@@ -1112,6 +1116,25 @@ class ConvertJob(ExportJob):
         return f"Convert · {self.fmt} · {self.size}"
 
 
+class FileJob(Job):
+    """An ordinary file (not a video page), usually handed over by the browser."""
+
+    def __init__(self, url, folder, name="", headers=None, path=None, title=None):
+        shown = title or name or url.split("?")[0].rstrip("/").rsplit("/", 1)[-1] or url
+        super().__init__(url, shown, {"kind": "File", "folder": folder})
+        self.name, self.headers, self.path = name, headers or {}, path
+
+    def to_dict(self):
+        return dict(super().to_dict(), file={"name": self.name, "headers": self.headers, "path": self.path})
+
+    def remove_partials(self, thumbs_only=False):
+        if self.path and not thumbs_only:  # after an error the pieces are kept, so Retry continues
+            fastdl.remove_partial(self.path)
+
+    def summary(self):
+        return "File"
+
+
 def build_opts(job, settings, progress_hook, pp_hook):
     c = job.choices
     tmpl = TEMPLATES.get(settings["template"], TEMPLATES["Title"])
@@ -1131,7 +1154,7 @@ def build_opts(job, settings, progress_hook, pp_hook):
         "postprocessor_hooks": [pp_hook],
         "retries": 10,
         "fragment_retries": 10,
-        "concurrent_fragment_downloads": 4,
+        "concurrent_fragment_downloads": int(settings.get("connections") or 8),
         "continuedl": True,  # resume from .part files after a pause
     }
     if settings.get("cookies_browser", "None") != "None":
@@ -1895,6 +1918,7 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
         self.throttle = extras.Throttle()
         self.throttle.set_kb(self.settings.get("speed_limit_kb"))
         self.watch_init()
+        self.bridge = None
         self._icons = {}
         try:
             self.last_clip = self.clipboard_get()
@@ -1958,6 +1982,7 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self.show_page("download")
         self.restore_unfinished()
+        self.browser_link_apply()
         self.after(100, self.poll)
         self.after(250, self._build_next_page)
 
@@ -3474,7 +3499,7 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
         card.pack(fill="x", pady=(0, 12), padx=(0, 10))
         card.grid_columnconfigure(1, weight=1)
         card.grid_rowconfigure(3, weight=1)
-        icon_name = {"Audio": "music", "Edit": "scissors"}.get(job.choices.get("kind"), "video")
+        icon_name = {"Audio": "music", "Edit": "scissors", "File": "download"}.get(job.choices.get("kind"), "video")
         thumb = ctk.CTkLabel(card, text="", image=self.placeholder(176, 99, icon_name, 12))
         thumb.grid(row=0, column=0, rowspan=4, padx=(16, 20), pady=16, sticky="nw")
         top = ctk.CTkFrame(card, fg_color="transparent")
@@ -3563,11 +3588,15 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
                 btn("Resume", lambda: self.resume_job(job), "play", "soft")
                 btn("Cancel", lambda: self.cancel_job(job), "close", "danger")
             elif job.status == "done":
-                btn("Open", lambda: open_path(job.filepath) if job.filepath else None, "play", "soft")
-                if job.filepath and editor_engine.available():
+                if isinstance(job, FileJob):  # a downloaded program is never started from here
+                    btn("Show in folder", lambda: reveal(job.filepath), "folder", "soft")
+                else:
+                    btn("Open", lambda: open_path(job.filepath) if job.filepath else None, "play", "soft")
+                if not isinstance(job, FileJob) and job.filepath and editor_engine.available():
                     btn("Edit in the Editor", lambda: self.ed_load(job.filepath), "scissors")
-                btn("Show in folder", lambda: reveal(job.filepath or os.path.join(job.choices["folder"], "x")),
-                    "folder")
+                if not isinstance(job, FileJob):
+                    btn("Show in folder", lambda: reveal(job.filepath or os.path.join(job.choices["folder"], "x")),
+                        "folder")
                 btn("Remove from the list", lambda: self.remove_job(job), "close")
             else:
                 btn("Retry", lambda: self.retry_job(job), "retry", "soft")
@@ -3647,7 +3676,8 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
         job.status, job.phase, job.detail = "downloading", "Starting", "Connecting…"
         job.dirty = True
         settings = dict(self.settings)
-        threading.Thread(target=self._run_job, args=(job, settings), daemon=True).start()
+        run = self._run_file if isinstance(job, FileJob) else self._run_job
+        threading.Thread(target=run, args=(job, settings), daemon=True).start()
 
     def _run_job(self, job, settings):
         def phook(d):
@@ -3716,6 +3746,84 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
                 job.remove_partials(thumbs_only=True)
         job.dirty = True
         self.events.put(("job_done", job))
+
+    def _run_file(self, job, settings):
+        def stop():
+            return job.cancel.is_set() or job.pause.is_set()
+
+        try:
+            os.makedirs(job.choices["folder"], exist_ok=True)
+            size, ranged, suggested = fastdl.inspect(job.url, job.headers)
+            if not job.path:
+                name = fastdl.safe_name(job.name or suggested)
+                job.path = fastdl.unique_path(job.choices["folder"], name)
+                job.title = os.path.basename(job.path)
+            connections = int(settings.get("connections") or 8)
+            mark = [time.monotonic(), None]  # for the speed shown on the card
+
+            def progress(done):
+                self.throttle.feed((job.id, job.path), done, stop)
+                now = time.monotonic()
+                if mark[1] is None:
+                    mark[:] = now, done
+                if size:
+                    job.progress = min(done / size, 1.0)
+                bits = [f"{fmt_bytes(done)} of {fmt_bytes(size)}" if size else fmt_bytes(done)]
+                if now - mark[0] > 0.5:
+                    speed = (done - mark[1]) / (now - mark[0])
+                    bits.append(f"{fmt_bytes(speed)}/s")
+                    if size and speed > 0:
+                        bits.append(f"{fmt_duration((size - done) / speed)} left")
+                    job.detail = "   ·   ".join(bits)
+                    job.dirty = True
+
+            job.phase = "Downloading"
+            fastdl.download(job.url, job.path, size, ranged, connections, job.headers, stop, progress)
+            job.filepath = job.path
+            job.status, job.progress = "done", 1.0
+            job.detail = f"{fmt_bytes(os.path.getsize(job.path))}   ·   {os.path.basename(job.path)}"
+        except BaseException as e:  # noqa: BLE001
+            if job.cancel.is_set():
+                job.status, job.detail = "cancelled", ""
+                job.remove_partials()
+                job.path = None
+            elif job.pause.is_set():
+                job.status, job.detail = "paused", "Saved so far. Resume continues from there."
+            else:
+                job.status, job.detail = "error", clean_err(e)
+        job.dirty = True
+        self.events.put(("job_done", job))
+
+    # ---------------------------------------------------------- browser extension
+    def browser_link_apply(self):
+        """Start or stop listening for the extension, following the setting."""
+        on = self.settings.get("browser_link")
+        if on and not self.bridge:
+            def accepts(req):
+                return req["type"] != "file" or fastdl.can_fetch(req["url"], {
+                    k: v for k, v in (("Referer", req["referrer"]), ("User-Agent", req["agent"])) if v})
+
+            self.bridge = bridge.start(lambda req: self.events.put(("browser", req)), accepts=accepts)
+            if not self.bridge:
+                self.show_toast("Couldn't connect to the browser: is Clipcub already open?", 5000)
+        elif not on and self.bridge:
+            self.bridge.shutdown()
+            self.bridge.server_close()
+            self.bridge = None
+
+    def browser_add(self, req):
+        folder = self.folder_var.get().strip() or DEFAULT_SETTINGS["folder"]
+        if req["type"] == "file":
+            headers = {k: v for k, v in (("Referer", req["referrer"]), ("User-Agent", req["agent"])) if v}
+            job = FileJob(req["url"], folder, req["filename"], headers)
+        else:
+            try:
+                choices = self.gather_choices(allow_trim=False)
+            except ValueError:
+                return
+            job = Job(req["url"], req["title"] or req["url"], choices, title_is_url=True)
+        self._enqueue([job], show=False)
+        self.save_unfinished()
 
     def _on_job_done(self, job):
         if isinstance(job, ExportJob):
@@ -6869,7 +6977,7 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
         body.grid_columnconfigure(0, weight=1)
         sections = []
 
-        icons = {"Appearance": "sparkle", "Downloads": "download", "Behaviour": "settings", "Sign-in": "key",
+        icons = {"Appearance": "sparkle", "Downloads": "download", "Browser": "globe", "Behaviour": "settings", "Sign-in": "key",
                  "Download engine": "bolt", "Privacy": "shield", "About": "info"}
 
         def section(title, desc):
@@ -6950,6 +7058,12 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
             return f
 
         row(c, "Speed limit", "Total for all downloads together. 0 means unlimited.", speed_widget)
+        self.connections_var = tk.StringVar(value=self.settings.get("connections", "8"))
+        row(c, "Connections per download", "More can be faster for files and streamed videos. Lower it if a site "
+                                           "refuses.",
+            lambda m: ctk.CTkOptionMenu(m, variable=self.connections_var, values=["1", "4", "8", "16"], width=90,
+                                        height=34, font=self.F["body"], dropdown_font=self.F["body"],
+                                        command=self._connections_picked))
         finish(c)
 
         c = section("Behaviour", "Small conveniences.")
@@ -6963,6 +7077,18 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
         row(c, "Sound when the queue finishes", "", switch(self.sound_var))
         row(c, "Show the file when the queue finishes", "Opens Explorer on the last file.",
             switch(self.openwhendone_var))
+        finish(c)
+
+        c = section("Browser", "Send videos and downloads from Chrome or Edge straight to Clipcub.")
+        self.browser_var = tk.BooleanVar(value=self.settings.get("browser_link", False))
+        row(c, "Accept links from the browser extension", "Off by default. Works only on this PC, while "
+                                                          "Clipcub is open.", switch(self.browser_var))
+        self.browser_var.trace_add("write", lambda *a: self._browser_picked())
+        row(c, "Install the extension", "In Chrome or Edge open the Extensions page, turn on Developer mode,\n"
+                                        "choose Load unpacked and pick this folder.",
+            lambda m: self.ghost(m, "Extension folder",
+                                 lambda: self._open_folder(os.path.join(PROJECT_DIR, "extension")), "folder",
+                                 height=36))
         finish(c)
 
         c = section("Sign-in", "Only needed for videos that require an account.")
@@ -7035,6 +7161,15 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
                      text_color=FAINT, font=self.F["small"]).grid(row=len(sections), column=0, sticky="w",
                                                                   padx=4, pady=(0, 12))
 
+    def _connections_picked(self, value):
+        self.settings["connections"] = value
+        self.save_settings()
+
+    def _browser_picked(self):
+        self.settings["browser_link"] = self.browser_var.get()
+        self.save_settings()
+        self.browser_link_apply()
+
     def _watch_hours_picked(self, value):
         self.settings["watch_hours"] = value
         self.save_settings()
@@ -7086,6 +7221,8 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
                     self._fetch_failed(ev[2])
                 elif kind == "job_done":
                     self._on_job_done(ev[1])
+                elif kind == "browser":
+                    self.browser_add(ev[1])
                 elif kind == "watch_done":
                     self.watch_done(*ev[1:])
                 elif kind.startswith("ed_") and ev[1] == self.ed_token:
@@ -7197,6 +7334,9 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
                        "again later.")
         if msg and not messagebox.askyesno("Unfinished work", "\n\n".join(msg) + "\n\nQuit now?"):
             return
+        if self.bridge:
+            self.bridge.shutdown()
+            self.bridge.server_close()
         self._ed_stop_player()
         for j in self.jobs:
             if isinstance(j, ExportJob):
@@ -7230,7 +7370,11 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
         restored = []
         for d in saved:
             try:
-                j = Job(d["url"], d["title"], d["choices"], d.get("title_is_url", False), d.get("thumb_url"))
+                if d.get("file"):
+                    f = d["file"]
+                    j = FileJob(d["url"], d["choices"]["folder"], f["name"], f["headers"], f["path"], d["title"])
+                else:
+                    j = Job(d["url"], d["title"], d["choices"], d.get("title_is_url", False), d.get("thumb_url"))
             except (KeyError, TypeError):
                 continue
             j.status, j.progress = "paused", d.get("progress", 0.0)

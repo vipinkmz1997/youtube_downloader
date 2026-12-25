@@ -2,6 +2,8 @@
 
 ## Next (in progress)
 
+- **Browser extension (Chrome, Edge):** a button on videos, a right-click menu, and browser downloads handed to Clipcub.
+- **Faster downloads:** files and streamed videos use several connections (8 by default, up to 16).
 - **Download later:** pick a time and the download starts then (while Clipcub is open).
 - **Watching:** follow a playlist or channel; new videos download by themselves. Pause one or all.
 - **Batch convert:** turn files on your PC into MP4, MKV, MP3, M4A or WAV, or make them smaller.

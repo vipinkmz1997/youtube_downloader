@@ -70,6 +70,8 @@ robocopy "src" "%DEST%\src" *.py /NFL /NDL /NJH /NJS /NP >nul
 if errorlevel 8 goto :fail
 robocopy "assets" "%DEST%\assets" /MIR /NFL /NDL /NJH /NJS /NP >nul
 if errorlevel 8 goto :fail
+robocopy "extension" "%DEST%\extension" /MIR /NFL /NDL /NJH /NJS /NP >nul
+if errorlevel 8 goto :fail
 copy /y "scripts\uninstall.bat" "%DEST%\Uninstall.bat" >nul || goto :fail
 
 rem The app used to be called "YT Downloader": move its settings, history and queue, and remove the old copy.

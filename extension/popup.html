@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<style>
+  body { width: 320px; margin: 0; padding: 14px; background: #070a14; color: #eef2ff; font: 13px "Segoe UI", sans-serif; }
+  h1 { font-size: 15px; margin: 0 0 2px; }
+  p { margin: 0 0 10px; color: #8a93b5; }
+  button { font: 600 12px "Segoe UI", sans-serif; border: 0; border-radius: 14px; padding: 6px 12px; cursor: pointer;
+           background: #a78bfa; color: #1a0f3d; }
+  label { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+  li { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+  ul { list-style: none; margin: 8px 0; padding: 0; }
+  li span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #8a93b5; }
+</style>
+<h1>Clipcub</h1>
+<p id="state">Looking for the app…</p>
+<button id="page">Download the video on this page</button>
+<ul id="list"></ul>
+<label><input type="checkbox" id="showButton"> Show a button on videos</label>
+<label><input type="checkbox" id="catchDownloads"> Send browser downloads to Clipcub</label>
+<p style="margin-top:10px">Only save what you own or have permission to download.</p>
+<script src="popup.js"></script>

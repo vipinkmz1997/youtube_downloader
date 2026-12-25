@@ -27,6 +27,15 @@ menu and **Settings → Apps**. No administrator rights are needed.
 - **Uninstall:** Settings → Apps → Installed apps → Clipcub → **Uninstall**. Your downloaded
   videos are never deleted.
 
+## Browser extension
+
+1. In Clipcub, open **Settings → Browser** and turn on **Accept links from the browser extension**.
+2. In Chrome or Edge, open the Extensions page and turn on **Developer mode**.
+3. Choose **Load unpacked** and pick the folder that **Extension folder** (in Clipcub's Settings) opens.
+
+Keep Clipcub open while you use it. If it's closed, your browser downloads as usual. Protected streaming
+services can't be downloaded.
+
 ## Features
 
 - **Preview** any link: thumbnail, title, length, views and description
@@ -37,6 +46,8 @@ menu and **Settings → Apps**. No administrator rights are needed.
 - **Queue** with several downloads at once, plus a searchable **history**
 - **Download later** at a time you pick, and a **speed limit** you can change while downloading
 - **Watching:** follow a playlist or channel and new videos download by themselves; pause any time
+- **Browser extension** for Chrome and Edge: a button on videos, and browser downloads sent to Clipcub
+- **Several connections per download** for files and streamed videos
 - **Batch convert** files on your PC to MP4, MKV, MP3, M4A or WAV, or make them smaller
 - **Extras:** subtitles, cover art, chapters, skipping sponsor segments, and trimming to a clip
 - **Batch links**, and YouTube links you copy are picked up automatically
@@ -55,6 +66,7 @@ menu and **Settings → Apps**. No administrator rights are needed.
 - **No account, ads, analytics or tracking.** Nothing about you is sent to the developer or anyone else.
 - The app only connects to the website you download from, as your browser would. It also connects to
   its update server when you click **Update**, and when you run setup.
+- The **browser extension** talks only to Clipcub on your own PC. It doesn't send your cookies or history.
 - The editor works entirely on your PC. Nothing you edit is uploaded.
 - Your history, settings and downloads stay on your PC. You can clear the history any time.
 - **Clipboard pickup** checks copied text on your PC for YouTube links. Nothing is saved or sent.
