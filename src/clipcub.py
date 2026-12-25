@@ -486,10 +486,17 @@ SIGN_IN_NEEDED = ("YouTube wants you to sign in. Under Settings → Sign-in, cho
                   "for YouTube, then try again.")
 
 
+COOKIES_UNREADABLE = ("Couldn't read your browser's sign-in. Windows often blocks this for Chrome and Edge. "
+                      "Sign in to YouTube in Firefox and choose Firefox under Settings → Sign-in, or set it "
+                      "to None.")
+
+
 def clean_err(e):
     msg = ANSI_RE.sub("", str(e)).strip()
     if "not a bot" in msg:
         return SIGN_IN_NEEDED
+    if re.search(r"(?i)cookie database|decrypt with DPAPI|cookies database", msg):
+        return COOKIES_UNREADABLE
     msg = re.sub(r"^ERROR:\s*", "", msg)
     msg = re.sub(r"^\[[^\]]+\]\s*[\w-]+:\s*", "", msg)
     return shorten(msg, 300) or e.__class__.__name__
@@ -3257,7 +3264,7 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
         self._set_chips([])
         self.load_pl_btn.grid_forget()
         self.cover_btn.grid_forget()
-        if msg == SIGN_IN_NEEDED:
+        if msg in (SIGN_IN_NEEDED, COOKIES_UNREADABLE):
             self.signin_btn.grid(row=4, column=0, sticky="w", padx=16, pady=(0, 16))
         else:
             self.signin_btn.grid_forget()
