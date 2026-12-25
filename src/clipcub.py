@@ -7056,6 +7056,12 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
         self.events.put(("job_done", job))
 
     # ---------------------------------------------------------- history page
+    def copy_link(self, url):
+        self.clipboard_clear()
+        self.clipboard_append(url)
+        self.last_clip = url.strip()  # our own copy must not be picked up again as a new link
+        self.show_toast("Link copied")
+
     def _build_history_page(self, page):
         page.grid_columnconfigure(0, weight=1)
         page.grid_rowconfigure(1, weight=1)
@@ -7117,6 +7123,7 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
             row_btns.append(("folder", "Show in folder", lambda p=h.get("path"): reveal(p)))
             if h.get("url"):
                 row_btns += [("link", "Open the original page", lambda u=h.get("url"): webbrowser.open(u)),
+                             ("copy", "Copy link", lambda u=h.get("url"): self.copy_link(u)),
                              ("retry", "Download again", lambda u=h.get("url"): self._redownload(u))]
             row_btns.append(("close", "Remove from history", lambda e=h: self._delete_history(e)))
             for ic, tip, cmd in row_btns:
