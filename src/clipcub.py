@@ -2463,6 +2463,10 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
                            border_width=2, command=toggled)
         sw._draw_engine.preferred_drawing_method = "font_shapes"  # smooth round knob
         sw._draw()
+        # CustomTkinter also draws thick lines under the knob and the track and doesn't move them all, which
+        # shows as a second knob and a dark sliver once a switch is turned on. The shapes are complete without.
+        for part in ("slider_line_1", "progress_line_1", "inner_line_1"):
+            sw._canvas.itemconfigure(part, state="hidden")
         sync()
         var.trace_add("write", lambda *a: sw.winfo_exists() and sync())
         return sw
@@ -7070,7 +7074,7 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
         row(c, "Watch clipboard", "Fill in YouTube links you copy anywhere.", switch(self.clip_var))
         row(c, "Auto-fetch detected links", "Load the preview straight away.", switch(self.autofetch_var))
         self.watch_hours_var = tk.StringVar(value=self.settings.get("watch_hours", "6"))
-        row(c, "Check watched lists every", "Hours between checks, while Clipcub is open.",
+        row(c, "Look for new videos every", "Hours. For the playlists and channels on the Watching page, while Clipcub is open.",
             lambda m: ctk.CTkOptionMenu(m, variable=self.watch_hours_var, values=extras_ui.WATCH_HOURS, width=90,
                                         height=34, font=self.F["body"], dropdown_font=self.F["body"],
                                         command=self._watch_hours_picked))
