@@ -5,8 +5,12 @@ on:
     paths: ["android/**", ".github/workflows/android.yml"]
   workflow_dispatch:
 
+# the finished APK is saved back into the repository
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: android-${{ github.ref }}
 
 jobs:
   apk:
@@ -27,3 +31,13 @@ jobs:
           name: Clipcub-apk
           path: android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+      - name: Put the latest APK in the installer folder
+        if: github.ref_type == 'branch'
+        run: |
+          cp android/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk installer/Clipcub.apk
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add installer/Clipcub.apk
+          git commit -m "Update the Android APK"
+          git pull --rebase
+          git push

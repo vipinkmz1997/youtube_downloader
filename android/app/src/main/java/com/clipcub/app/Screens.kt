@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.text.format.DateFormat
+import android.text.format.Formatter
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -72,8 +73,20 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Calendar
 import java.util.Date
+import java.net.URL
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.draw.clip
+import androidx.compose.runtime.produceState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.Image
+import android.graphics.BitmapFactory
 
-private val VIDEO = listOf("Best", "1080p", "720p", "480p")
+private val VIDEO = listOf("Best", "2160p", "1440p", "1080p", "720p", "480p")
 private val MUSIC = listOf("320 kbps", "192 kbps", "128 kbps")
 private val SPEEDS = listOf(
     "No limit" to 0L,
@@ -161,20 +174,27 @@ private fun Line(label: String, end: @Composable () -> Unit) {
 }
 
 /** Title and length of a link, the Video or Music choice and the quality: shared by two screens. */
-private class Picker(val details: Details?, val message: String, val music: Boolean, val quality: String)
+private class Picker(val title: String?, val music: Boolean, val quality: String)
 
 @Composable
 private fun picker(url: String?): Picker {
+    val context = LocalContext.current
     var details by remember(url) { mutableStateOf<Details?>(null) }
     var message by remember(url) { mutableStateOf("") }
+    var quick by remember(url) { mutableStateOf<String?>(null) }
     var music by rememberSaveable { mutableStateOf(false) }
-    var video by rememberSaveable { mutableStateOf("1080p") }
+    var video by rememberSaveable { mutableStateOf("Best") }
     var audio by rememberSaveable { mutableStateOf("192 kbps") }
 
     LaunchedEffect(url) {
         if (url == null) return@LaunchedEffect
-        delay(600)
-        message = "Looking up the link…"
+        delay(300)
+        quick = Engine.quickTitle(url)
+    }
+    LaunchedEffect(url) {
+        if (url == null) return@LaunchedEffect
+        delay(300)
+        message = "Getting qualities and size…"
         try {
             details = Engine.details(url)
             message = ""
@@ -194,7 +214,7 @@ private fun picker(url: String?): Picker {
                 ) { Icon(painterResource(R.drawable.ic_play), null, tint = MaterialTheme.colorScheme.secondary) }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(details?.title ?: url, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(details?.title ?: quick ?: url, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     val d = details
                     if (d != null && d.seconds > 0) Muted("%d:%02d".format(d.seconds / 60, d.seconds % 60))
                     if (message.isNotEmpty()) Muted(message)
@@ -218,8 +238,18 @@ private fun picker(url: String?): Picker {
             if (music) Choice(audio, MUSIC, { it }) { audio = it }
             else Choice(video, VIDEO, { it }) { video = it }
         }
+        details?.let { d ->
+            val size = d.size(music, if (music) audio else video)
+            Line("Size") {
+                Muted(
+                    if (size == null) "Not given by the site"
+                    else "About " + Formatter.formatShortFileSize(context, size.bytes) +
+                        if (size.height > 0) " · ${size.height}p" else ""
+                )
+            }
+        }
     }
-    return Picker(details, message, music, if (music) audio else video)
+    return Picker(details?.title ?: quick, music, if (music) audio else video)
 }
 
 @Composable
@@ -227,12 +257,38 @@ private fun DownloadTab(onAdded: () -> Unit) {
     val context = LocalContext.current
     var text by rememberSaveable { mutableStateOf("") }
     val url = findLink(text)
+    val scope = rememberCoroutineScope()
+    val keyboard = LocalSoftwareKeyboardController.current
+
+    fun search() {
+        val words = text.trim()
+        if (words.isEmpty() || url != null || Search.busy) return
+        keyboard?.hide()
+        Search.busy = true
+        Search.message = "Searching…"
+        Search.results = emptyList()
+        scope.launch {
+            try {
+                Search.results = Engine.search(words)
+                Search.message = if (Search.results.isEmpty()) "Nothing found" else ""
+            } catch (e: CancellationException) {
+                Search.message = ""
+                throw e
+            } catch (e: Exception) {
+                Search.message = "Couldn't search. Check your connection and try again."
+            } finally {
+                Search.busy = false
+            }
+        }
+    }
 
     OutlinedTextField(
         value = text,
         onValueChange = { text = it },
         modifier = Modifier.fillMaxWidth(),
-        placeholder = { Text("Paste a link") },
+        placeholder = { Text("Paste a link or search") },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { search() }),
         singleLine = true,
         shape = RoundedCornerShape(14.dp),
         trailingIcon = {
@@ -243,6 +299,20 @@ private fun DownloadTab(onAdded: () -> Unit) {
             }) { Icon(painterResource(R.drawable.ic_paste), "Paste", tint = MaterialTheme.colorScheme.secondary) }
         },
     )
+    if (url == null) {
+        if (text.isNotBlank()) {
+            OutlinedButton(
+                onClick = { search() },
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(14.dp),
+            ) { Text("Search videos") }
+        }
+        if (Search.message.isNotEmpty()) Muted(Search.message)
+        Search.results.forEach { found -> FoundRow(found) { text = found.url } }
+        if (Search.results.isNotEmpty()) return
+    } else if (Search.results.isNotEmpty()) {
+        TextButton(onClick = { text = "" }) { Text("‹ Back to results", color = MaterialTheme.colorScheme.secondary) }
+    }
     val choice = picker(url)
 
     fun add(startAt: Long) {
@@ -250,7 +320,7 @@ private fun DownloadTab(onAdded: () -> Unit) {
             Toast.makeText(context, "Paste a link first", Toast.LENGTH_SHORT).show()
             return
         }
-        Downloads.add(url, choice.details?.title ?: url, choice.music, choice.quality, startAt)
+        Downloads.add(url, choice.title ?: url, choice.music, choice.quality, startAt)
         text = ""
         onAdded()
     }
@@ -264,6 +334,42 @@ private fun DownloadTab(onAdded: () -> Unit) {
         shape = RoundedCornerShape(14.dp),
     ) { Text("Download later") }
     Muted("Only download videos you own or have permission for.", Modifier.fillMaxWidth())
+}
+
+/** The last search, kept while the user moves between tabs. */
+private object Search {
+    var results by mutableStateOf<List<Found>>(emptyList())
+    var message by mutableStateOf("")
+    var busy by mutableStateOf(false)
+}
+
+@Composable
+private fun FoundRow(found: Found, onPick: () -> Unit) {
+    val picture by produceState<ImageBitmap?>(null, found.picture) {
+        value = withContext(Dispatchers.IO) {
+            try {
+                URL(found.picture).openStream().use { BitmapFactory.decodeStream(it)?.asImageBitmap() }
+            } catch (e: Exception) {
+                null
+            }
+        }
+    }
+    Card(Modifier.clickable(onClick = onPick)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(112.dp, 63.dp).clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+            ) {
+                picture?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(found.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
+                val length = if (found.seconds > 0) "%d:%02d".format(found.seconds / 60, found.seconds % 60) else ""
+                Muted(listOf(found.channel, length).filter { it.isNotEmpty() }.joinToString(" · "))
+            }
+        }
+    }
 }
 
 private fun pickTime(context: Context, onPick: (Long) -> Unit) {
@@ -412,7 +518,7 @@ fun ShareSheet(url: String, onClose: () -> Unit, onAdded: () -> Unit) {
             val choice = picker(url)
             Button(
                 onClick = {
-                    Downloads.add(url, choice.details?.title ?: url, choice.music, choice.quality)
+                    Downloads.add(url, choice.title ?: url, choice.music, choice.quality)
                     onAdded()
                 },
                 modifier = Modifier.fillMaxWidth().height(50.dp),

@@ -482,11 +482,31 @@ def shorten(text, n):
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
+SIGN_IN_NEEDED = ("YouTube wants you to sign in. Under Settings → Sign-in, choose the browser you use "
+                  "for YouTube, then try again.")
+
+
+COOKIES_UNREADABLE = ("Couldn't read your browser's sign-in. Windows often blocks this for Chrome and Edge. "
+                      "Sign in to YouTube in Firefox and choose Firefox under Settings → Sign-in, or set it "
+                      "to None.")
+
+
 def clean_err(e):
     msg = ANSI_RE.sub("", str(e)).strip()
+    if "not a bot" in msg:
+        return SIGN_IN_NEEDED
+    if re.search(r"(?i)cookie database|decrypt with DPAPI|cookies database", msg):
+        return COOKIES_UNREADABLE
     msg = re.sub(r"^ERROR:\s*", "", msg)
     msg = re.sub(r"^\[[^\]]+\]\s*[\w-]+:\s*", "", msg)
     return shorten(msg, 300) or e.__class__.__name__
+
+
+def is_link(text):
+    """True for a web address; anything else typed in the link box is a search."""
+    text = text.strip()
+    return bool(re.match(r"(?i)^([a-z][a-z0-9+.-]*://|www\.)\S+$", text)
+                or re.match(r"(?i)^[\w-]+(\.[\w-]+)*\.[a-z]{2,}(:\d+)?/\S*$", text))
 
 
 def load_image(url):
@@ -1222,9 +1242,8 @@ def build_opts(job, settings, progress_hook, pp_hook):
     else:
         target = c["container"].lower()
         opts["format"] = "bv*+ba/b" if HAS_FFMPEG else "b"
-        sort = []
-        if c.get("height"):
-            sort.append(f"res:{c['height']}")
+        # resolution comes before file type, or MP4 would win over a sharper WebM
+        sort = [f"res:{c['height']}" if c.get("height") else "res", "fps"]
         if target == "mp4":
             sort.append("ext:mp4:m4a")
         elif target == "webm":
@@ -2719,6 +2738,21 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
         self.topbar.set_badge(pending)
 
     # --------------------------------------------------------- download page
+    def _build_search_view(self, page):
+        self.search_results, self.search_words = [], ""
+        self.search_view = view = self.card(page)
+        view.grid_columnconfigure(0, weight=1)
+        view.grid_rowconfigure(1, weight=1)
+        head = ctk.CTkFrame(view, fg_color="transparent")
+        head.grid(row=0, column=0, sticky="we", padx=20, pady=(14, 6))
+        ctk.CTkLabel(head, text="Search results", font=self.F["title"]).pack(side="left")
+        self.search_count = ctk.CTkLabel(head, text="", font=self.F["small"], text_color=MUTED)
+        self.search_count.pack(side="left", padx=12)
+        self.ghost(head, "Close", lambda: self._show_lower(self.tips_card), "close", height=30,
+                   border=False).pack(side="right")
+        self.search_list = ctk.CTkScrollableFrame(view, fg_color="transparent")
+        self.search_list.grid(row=1, column=0, sticky="nsew", padx=8, pady=(0, 12))
+
     def _build_download_page(self, page):
         page.grid_columnconfigure(0, weight=1)
         self.dl_page = page
@@ -2731,8 +2765,9 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
         self.hero.bind("<Configure>", lambda e: self._hero_schedule(), add="+")
         self.url_entry = ctk.CTkEntry(self.hero, border_width=0, fg_color=CAPSULE, bg_color=CAPSULE, height=40,
                                       font=self.F["hero_input"], text_color=TEXT,
-                                      placeholder_text="Paste a link to a video, song or playlist")
+                                      placeholder_text="Paste a link, or type words to search")
         self.url_entry.bind("<Return>", lambda e: self.fetch())
+        self.url_entry.bind("<KeyRelease>", lambda e: self._label_fetch(), add="+")
         self.url_entry.bind("<FocusIn>", lambda e: self._hero_set(focus=True), add="+")
         self.url_entry.bind("<FocusOut>", lambda e: self._hero_set(focus=False), add="+")
         self.hero_btns = []
@@ -2770,6 +2805,8 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
         ctk.CTkLabel(note, text="Only download videos you own or have permission to download.",
                      font=self.F["small"], text_color=MUTED).pack(side="left", padx=(7, 0))
 
+        self._build_search_view(page)
+
         # results: preview and options, shown once a link is fetched
         self.results = res = ctk.CTkFrame(page, fg_color="transparent")
         res.grid_columnconfigure(0, weight=1)
@@ -2796,6 +2833,11 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
         self.chips.grid(row=2, column=1, sticky="nw", padx=(4, 20), pady=(12, 0))
         self.load_pl_btn = self.soft(prev, "Load the whole playlist", lambda: self.fetch(self.info_url, playlist=True),
                                      "queue", height=32)
+        self.cover_btn = self.soft(prev, "Save cover image", self.save_cover, "download", height=32)
+        self.back_btn = self.ghost(prev, "Back to results", lambda: self._show_lower(self.search_view),
+                                   height=30, border=False)
+        self.signin_btn = self.soft(prev, "Open sign-in settings", self.show_sign_in,
+                                    "settings", height=32)
         prev.bind("<Configure>", lambda e: [w.configure(wraplength=max(200, int(
             e.width / prev._get_widget_scaling()) - 272 - 70)) for w in (self.title_label, self.channel_label)],
             add="+")
@@ -3190,7 +3232,14 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
         """Show the start view (tips) or the results, with the description or playlist under the preview."""
         page = self.dl_page
         start = card is self.tips_card
-        if start:  # the hero and tips sit in the middle of the page, the note at its foot
+        searching = card is self.search_view
+        self.search_view.grid_forget()
+        if searching:
+            self.tips_card.grid_forget()
+            self.dl_note.grid_forget()
+            self.results.grid_forget()
+            self.search_view.grid(row=2, column=0, sticky="nsew", pady=(16, 0))
+        elif start:  # the hero and tips sit in the middle of the page, the note at its foot
             self.results.grid_forget()
             self.tips_card.grid(row=2, column=0, sticky="nsew")
             self.dl_note.grid(row=4, column=0, pady=(8, 0))
@@ -3214,6 +3263,15 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
         self.thumb_label.configure(image=self.blank_thumb)
         self._set_chips([])
         self.load_pl_btn.grid_forget()
+        self.cover_btn.grid_forget()
+        if msg in (SIGN_IN_NEEDED, COOKIES_UNREADABLE):
+            self.signin_btn.grid(row=4, column=0, sticky="w", padx=16, pady=(0, 16))
+        else:
+            self.signin_btn.grid_forget()
+        if any(e["url"] == self.url_entry.get().strip() for e in self.search_results):
+            self.back_btn.grid(row=4, column=1, sticky="e", padx=(4, 20), pady=(0, 16))
+        else:
+            self.back_btn.grid_forget()
         self.desc_box.configure(state="normal")
         self.desc_box.delete("1.0", "end")
         self.desc_box.insert("1.0", msg)
@@ -3249,6 +3307,10 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
         if url != self.url_entry.get().strip():
             self.url_entry.delete(0, "end")
             self.url_entry.insert(0, url)
+        if not is_link(url):
+            self.search(url)
+            return
+        self._label_fetch()
         self.fetch_token += 1
         is_pl = playlist if playlist is not None else (
             "list=" in url and "watch?" not in url and "youtu.be/" not in url)
@@ -3273,6 +3335,7 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
                     thumbs = info["entries"][0].get("thumbnails") or []
                 thumb = thumbs[-1].get("url") if thumbs else None
             img = None
+            info["_cover"] = thumb
             if thumb:
                 try:
                     img = load_image(thumb)
@@ -3281,6 +3344,99 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
             self.events.put(("info", tok, url, info, img))
         except Exception as e:
             self.events.put(("fetch_error", tok, clean_err(e)))
+
+    def save_cover(self):
+        """The cover art on its own, as a picture file in the download folder."""
+        if not self.info or not self.info.get("_cover"):
+            return
+        url = self.info["_cover"]
+        folder = self.folder_var.get() or DEFAULT_SETTINGS["folder"]
+        title = self.info.get("title") or "cover"
+        self.set_status("Saving the cover image…", "busy")
+
+        def work():
+            try:
+                image = load_image(url)
+                os.makedirs(folder, exist_ok=True)
+                name = sanitize_filename(shorten(title, 80)) + " - cover"
+                path, n = os.path.join(folder, name + ".jpg"), 2
+                while os.path.exists(path):
+                    path, n = os.path.join(folder, f"{name} ({n}).jpg"), n + 1
+                image.save(path, "JPEG", quality=95)
+                self.events.put(("cover", f"Cover saved: {os.path.basename(path)}", "ok"))
+            except Exception as e:
+                self.events.put(("cover", "Couldn't save the cover: " + clean_err(e), "error"))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    # ---------------------------------------------------------------- search
+    def _label_fetch(self):
+        text = self.url_entry.get().strip()
+        label = "Search" if text and not is_link(text) else "Fetch"
+        if label != getattr(self, "_fetch_label", "Fetch"):
+            self._fetch_label = label
+            self.fetch_btn.configure(text=label)
+
+    def search(self, words):
+        """Look the words up on YouTube and list what comes back."""
+        self.fetch_token += 1
+        self._label_fetch()
+        self.set_status("Searching…", "busy")
+        self.fetch_btn.configure(state="disabled")
+        tok = self.fetch_token
+
+        def work():
+            try:
+                opts = {"quiet": True, "no_warnings": True, "skip_download": True, "extract_flat": True}
+                with _ytdlp().YoutubeDL(opts) as ydl:
+                    info = ydl.extract_info(f"ytsearch20:{words}", download=False)
+                found = [e for e in info.get("entries") or [] if e and e.get("url")]
+                self.events.put(("search", tok, words, found))
+            except Exception as e:
+                self.events.put(("search_error", tok, clean_err(e)))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_results(self, words, found):
+        self.search_results, self.search_words = found, words
+        for w in self.search_list.winfo_children():
+            w.destroy()
+        self.search_count.configure(text=f"{len(found)} for “{shorten(words, 40)}”")
+        blank = self.placeholder(128, 72, "video", 8)
+        for e in found:
+            row = ctk.CTkFrame(self.search_list, fg_color="transparent")
+            row.pack(fill="x", padx=4, pady=4)
+            row.grid_columnconfigure(1, weight=1)
+            pic = ctk.CTkLabel(row, text="", image=blank)
+            pic.grid(row=0, column=0, rowspan=2, padx=(4, 14))
+            title = ctk.CTkLabel(row, text=shorten(e.get("title") or "Untitled", 90), font=self.F["body_semi"],
+                                 anchor="w", justify="left")
+            title.grid(row=0, column=1, sticky="swe")
+            about = [e.get("channel") or e.get("uploader") or "",
+                     fmt_duration(e.get("duration")) if e.get("duration") else ""]
+            ctk.CTkLabel(row, text="   ·   ".join(a for a in about if a), font=self.F["small"],
+                         text_color=MUTED, anchor="w").grid(row=1, column=1, sticky="nwe")
+            self.soft(row, "Select", lambda u=e["url"]: self.fetch(u), height=32, width=80).grid(
+                row=0, column=2, rowspan=2, padx=(10, 8))
+            for w in (pic, title):
+                w.bind("<Button-1>", lambda ev, u=e["url"]: self.fetch(u))
+                w.configure(cursor="hand2")
+            thumbs = e.get("thumbnails") or []
+            if thumbs:
+                self._load_result_thumb(pic, thumbs[0].get("url"), found)
+        self.search_list._parent_canvas.yview_moveto(0)
+        self._show_lower(self.search_view)
+
+    def _load_result_thumb(self, label, url, found):
+        def work():
+            if found is not self.search_results:  # a newer search replaced this one
+                return
+            try:
+                self.events.put(("search_thumb", label, load_image(url)))
+            except Exception:
+                pass
+
+        self.thumb_pool.submit(work)
 
     def _set_chips(self, items):
         for w in self.chips.winfo_children():
@@ -3295,6 +3451,7 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
 
     def _show_info(self, url, info, img):
         self.info, self.info_url = info, url
+        self.signin_btn.grid_forget()
         is_pl = info.get("_type") == "playlist"
         self.title_label.configure(text=shorten(info.get("title") or "Untitled", 120))
         channel = info.get("channel") or info.get("uploader") or ""
@@ -3303,6 +3460,14 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
             self.thumb_label.configure(image=self.thumb_ref)
         else:
             self.thumb_label.configure(image=self.blank_thumb)
+        if any(e["url"] == url for e in self.search_results):
+            self.back_btn.grid(row=4, column=1, sticky="e", padx=(4, 20), pady=(0, 16))
+        else:
+            self.back_btn.grid_forget()
+        if info.get("_cover"):
+            self.cover_btn.grid(row=4, column=0, sticky="w", padx=16, pady=(0, 16))
+        else:
+            self.cover_btn.grid_forget()
 
         if is_pl:
             entries = info["entries"]
@@ -3406,6 +3571,9 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
         url = self.url_entry.get().strip()
         if not url:
             self.set_status("Paste a link first.", "error")
+            return
+        if not is_link(url):
+            self.search(url)
             return
         try:
             choices = self.gather_choices()
@@ -3858,8 +4026,18 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
         try:
             os.makedirs(job.choices["folder"], exist_ok=True)
             opts = build_opts(job, settings, phook, pphook)
-            with _ytdlp().YoutubeDL(opts) as ydl:
-                info = ydl.extract_info(job.url, download=True)
+            for attempt in range(1, 4):
+                try:
+                    with _ytdlp().YoutubeDL(opts) as ydl:
+                        info = ydl.extract_info(job.url, download=True)
+                    break
+                except Exception as e:
+                    # a site can refuse an address it has just given out; asking again gets a fresh one
+                    if attempt == 3 or "HTTP Error 403" not in str(e) or job.cancel.is_set() or job.pause.is_set():
+                        raise
+                    job.detail = "The site refused the download. Trying again…"
+                    job.dirty = True
+                    job.cancel.wait(2 * attempt)
             if not info:
                 raise RuntimeError("Nothing was downloaded.")
             if info.get("title"):
@@ -7016,6 +7194,12 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
         self.events.put(("job_done", job))
 
     # ---------------------------------------------------------- history page
+    def copy_link(self, url):
+        self.clipboard_clear()
+        self.clipboard_append(url)
+        self.last_clip = url.strip()  # our own copy must not be picked up again as a new link
+        self.show_toast("Link copied")
+
     def _build_history_page(self, page):
         page.grid_columnconfigure(0, weight=1)
         page.grid_rowconfigure(1, weight=1)
@@ -7077,6 +7261,7 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
             row_btns.append(("folder", "Show in folder", lambda p=h.get("path"): reveal(p)))
             if h.get("url"):
                 row_btns += [("link", "Open the original page", lambda u=h.get("url"): webbrowser.open(u)),
+                             ("copy", "Copy link", lambda u=h.get("url"): self.copy_link(u)),
                              ("retry", "Download again", lambda u=h.get("url"): self._redownload(u))]
             row_btns.append(("close", "Remove from history", lambda e=h: self._delete_history(e)))
             for ic, tip, cmd in row_btns:
@@ -7103,6 +7288,17 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
             self.render_history()
 
     # --------------------------------------------------------- settings page
+    def show_sign_in(self):
+        """Settings, scrolled to the Sign-in card."""
+        self.show_page("settings")
+
+        def scroll():
+            self.update_idletasks()
+            height = max(1, self.settings_body.winfo_height())  # everything the list scrolls through
+            self.settings_body._parent_canvas.yview_moveto(max(0, self.signin_card.winfo_y() - 8) / height)
+
+        self.after(60, scroll)
+
     def _build_settings_page(self, page):
         page.grid_columnconfigure(0, weight=1)
         page.grid_rowconfigure(1, weight=1)
@@ -7227,6 +7423,7 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
         finish(c)
 
         c = section("Sign-in", "Only needed for videos that require an account.")
+        self.settings_body, self.signin_card = body, c
         row(c, "Use cookies from", "Off when set to None. Borrows your browser's sign-in for age-restricted\n"
                                    "or members-only videos. Sign in on that site in the browser first, then\n"
                                    "close the browser before downloading. See Privacy below.",
@@ -7347,12 +7544,26 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
                 ev = self.events.get_nowait()
                 kind = ev[0]
                 if kind == "info" and ev[1] == self.fetch_token:
-                    self.fetch_btn.configure(state="normal", text="Fetch")
+                    self.fetch_btn.configure(state="normal")
+                    self._label_fetch()
                     self.set_status("Ready. Choose your options, then press Download.", "ok")
                     self._show_info(ev[2], ev[3], ev[4])
+                elif kind == "search" and ev[1] == self.fetch_token:
+                    self.fetch_btn.configure(state="normal")
+                    self.set_status("Pick a video." if ev[3] else "Nothing found.", "ok")
+                    self._show_results(ev[2], ev[3])
+                elif kind == "search_error" and ev[1] == self.fetch_token:
+                    self.fetch_btn.configure(state="normal")
+                    self.set_status("Couldn't search: " + shorten(ev[2].split('. ')[0], 80), "error")
+                elif kind == "search_thumb":
+                    if ev[1].winfo_exists():
+                        ev[1].configure(image=ctk.CTkImage(rounded_image(ev[2], 128, 72, 8), size=(128, 72)))
+                elif kind == "cover":
+                    self.set_status(ev[1], ev[2])
                 elif kind == "fetch_error" and ev[1] == self.fetch_token:
-                    self.fetch_btn.configure(state="normal", text="Fetch")
-                    self.set_status(f"Couldn't load this link: {ev[2]}", "error")
+                    self.fetch_btn.configure(state="normal")
+                    self._label_fetch()
+                    self.set_status(f"Couldn't load this link: {shorten(ev[2].split('. ')[0], 80)}", "error")
                     self._fetch_failed(ev[2])
                 elif kind == "job_done":
                     self._on_job_done(ev[1])
