@@ -365,11 +365,42 @@ private fun FoundRow(found: Found, onPick: () -> Unit) {
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(found.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Muted(found.channel, Modifier.weight(1f, fill = false))
+                    if (found.verified) {
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            painterResource(R.drawable.ic_check), "Verified channel",
+                            Modifier.size(14.dp), tint = MaterialTheme.colorScheme.secondary,
+                        )
+                    }
+                }
                 val length = if (found.seconds > 0) "%d:%02d".format(found.seconds / 60, found.seconds % 60) else ""
-                Muted(listOf(found.channel, length).filter { it.isNotEmpty() }.joinToString(" · "))
+                Muted(listOf(views(found.views), age(found.published), length).filter { it.isNotEmpty() }.joinToString(" · "))
             }
         }
     }
+}
+
+private fun views(n: Long): String {
+    if (n < 0) return ""
+    val (size, mark) = when {
+        n >= 1_000_000_000 -> 1e9 to "B"
+        n >= 1_000_000 -> 1e6 to "M"
+        n >= 1_000 -> 1e3 to "K"
+        else -> return if (n == 1L) "1 view" else "$n views"
+    }
+    return "%.1f".format(n / size).removeSuffix(".0") + "$mark views"
+}
+
+/** How long ago; the site only says roughly. */
+private fun age(published: Long): String {
+    if (published <= 0) return ""
+    val seconds = System.currentTimeMillis() / 1000 - published
+    val units = listOf(31_536_000L to "year", 2_592_000L to "month", 604_800L to "week", 86_400L to "day", 3_600L to "hour")
+    val (size, name) = units.firstOrNull { seconds >= it.first } ?: return "just now"
+    val n = seconds / size
+    return "$n $name${if (n == 1L) "" else "s"} ago"
 }
 
 private fun pickTime(context: Context, onPick: (Long) -> Unit) {

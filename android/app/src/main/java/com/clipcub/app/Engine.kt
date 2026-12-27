@@ -44,7 +44,18 @@ data class Details(val title: String, val seconds: Int, val formats: List<Format
     }
 }
 
-data class Found(val title: String, val url: String, val seconds: Int, val channel: String, val picture: String)
+data class Found(
+    val title: String,
+    val url: String,
+    val seconds: Int,
+    val channel: String,
+    val picture: String,
+    val verified: Boolean,
+    /** -1 when the site does not say. */
+    val views: Long,
+    /** Seconds since 1970, roughly; 0 when unknown. */
+    val published: Long,
+)
 
 data class Options(
     val music: Boolean,
@@ -131,6 +142,7 @@ object Engine {
         check(ready.await()) { "The download engine could not start. Reinstall the app." }
         val request = YoutubeDLRequest("ytsearch20:$words")
         request.addOption("--flat-playlist")
+        request.addOption("--extractor-args", "youtubetab:approximate_date")
         request.addOption("--dump-single-json")
         request.addOption("--cache-dir", cache.absolutePath)
         val list = JSONObject(YoutubeDL.getInstance().execute(request, null, null).out).optJSONArray("entries")
@@ -141,7 +153,12 @@ object Engine {
             if (!link.startsWith("http")) return@mapNotNull null
             // the first picture listed is the smallest
             val picture = e.optJSONArray("thumbnails")?.optJSONObject(0)?.optString("url").orEmpty()
-            Found(text("title"), link, e.optDouble("duration", 0.0).toInt(), text("channel"), picture)
+            Found(
+                text("title"), link, e.optDouble("duration", 0.0).toInt(), text("channel"), picture,
+                verified = e.optBoolean("channel_is_verified", false),
+                views = e.optLong("view_count", -1),
+                published = e.optLong("timestamp", 0),
+            )
         }
     }
 
