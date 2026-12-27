@@ -509,6 +509,27 @@ def is_link(text):
                 or re.match(r"(?i)^[\w-]+(\.[\w-]+)*\.[a-z]{2,}(:\d+)?/\S*$", text))
 
 
+def fmt_views(n):
+    if n is None:
+        return ""
+    for size, mark in ((1e9, "B"), (1e6, "M"), (1e3, "K")):
+        if n >= size:
+            return f"{n / size:.1f}".rstrip("0").rstrip(".") + f"{mark} views"
+    return f"{n} view" + ("" if n == 1 else "s")
+
+
+def fmt_age(timestamp, now=None):
+    """How long ago, as search results give it: the site only says roughly."""
+    if not timestamp:
+        return ""
+    seconds = max(0, (now or time.time()) - timestamp)
+    for size, name in ((31536000, "year"), (2592000, "month"), (604800, "week"), (86400, "day"), (3600, "hour")):
+        if seconds >= size:
+            n = int(seconds // size)
+            return f"{n} {name}{'' if n == 1 else 's'} ago"
+    return "just now"
+
+
 def load_image(url):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     with urllib.request.urlopen(req, timeout=10) as r:
@@ -3387,7 +3408,8 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
 
         def work():
             try:
-                opts = {"quiet": True, "no_warnings": True, "skip_download": True, "extract_flat": True}
+                opts = {"quiet": True, "no_warnings": True, "skip_download": True, "extract_flat": True,
+                        "extractor_args": {"youtubetab": {"approximate_date": [""]}}}
                 with _ytdlp().YoutubeDL(opts) as ydl:
                     info = ydl.extract_info(f"ytsearch20:{words}", download=False)
                 found = [e for e in info.get("entries") or [] if e and e.get("url")]
@@ -3412,10 +3434,21 @@ class App(extras_ui.ExtrasMixin, ctk.CTk, *_DND_BASE):
             title = ctk.CTkLabel(row, text=shorten(e.get("title") or "Untitled", 90), font=self.F["body_semi"],
                                  anchor="w", justify="left")
             title.grid(row=0, column=1, sticky="swe")
-            about = [e.get("channel") or e.get("uploader") or "",
+            about = ctk.CTkFrame(row, fg_color="transparent")
+            about.grid(row=1, column=1, sticky="nw")
+            channel = e.get("channel") or e.get("uploader") or ""
+            if channel:
+                ctk.CTkLabel(about, text=channel, font=self.F["small"], text_color=TEXT2, height=20).pack(side="left")
+            if e.get("channel_is_verified"):
+                tick = ctk.CTkLabel(about, text="", image=self.icon("check", 11, ACCENT_TEXT), width=18, height=20)
+                tick.pack(side="left", padx=(3, 0))
+                Tooltip(tick, "Verified channel", self.fonts["text"])
+            facts = [fmt_views(e.get("view_count")), fmt_age(e.get("timestamp")),
                      fmt_duration(e.get("duration")) if e.get("duration") else ""]
-            ctk.CTkLabel(row, text="   ·   ".join(a for a in about if a), font=self.F["small"],
-                         text_color=MUTED, anchor="w").grid(row=1, column=1, sticky="nwe")
+            facts = "   ·   ".join(f for f in facts if f)
+            if facts:
+                ctk.CTkLabel(about, text=("   ·   " if channel else "") + facts, font=self.F["small"],
+                             text_color=MUTED, height=20).pack(side="left")
             self.soft(row, "Select", lambda u=e["url"]: self.fetch(u), height=32, width=80).grid(
                 row=0, column=2, rowspan=2, padx=(10, 8))
             for w in (pic, title):
